@@ -247,6 +247,63 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
     )
   })
 
+  it('バリアで 消費の Tx（A）が残高行をロック中に 別の送信（B）の残高チェックが走ったとき チェックは A のコミットを待ち 消費後の残高 0 で拒否されて LLM は呼ばれない', async () => {
+    const alice = await createUserWithConversation()
+    // 今月分の付与の残りが 18。A の消費（18）で、ちょうど 0 になる
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 18,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 18 })
+    const aRead = createBarrier()
+    // A は 18 クレジット（1,000 × 3,000 / 1M + 1,000 × 15,000 / 1M）
+    const llmA = new FakeLlmClient(() => ({ inputTokens: 1_000, outputTokens: 1_000 }))
+    let llmBCalled = false
+    const fakeB = new FakeLlmClient(() => ({ inputTokens: 1, outputTokens: 1 }))
+    const llmB: LlmClient = {
+      stream(request) {
+        llmBCalled = true
+        return fakeB.stream(request)
+      },
+    }
+
+    // A: 消費の Tx で付与を読んだあと、B が残高行のロック待ちに入るのを確かめてからコミットする
+    const sendA = collect(
+      send(
+        llmA,
+        { ...alice, clientMessageId: crypto.randomUUID(), content: 'A' },
+        {
+          creditGrants: (repository) => ({
+            ...repository,
+            findActive: async (key) => {
+              const grants = await repository.findActive(key)
+              aRead.open()
+              await waitUntilAnyWaitingForLock(db)
+              return grants
+            },
+          }),
+        },
+      ),
+    )
+    // B: A が消費の Tx に入ってから送信する。送信前チェックの残高は、残高行のロックを取ってから読む
+    const sendB = (async () => {
+      await aRead.wait()
+      return collect(send(llmB, { ...alice, clientMessageId: crypto.randomUUID(), content: 'B' }))
+    })()
+    const [eventsA, eventsB] = await Promise.all([sendA, sendB])
+
+    // ロックなしで読むと、B は A のコミット前の残高 18 を見て送信を通してしまう（TOCTOU）
+    expect(eventsA.at(-1)).toMatchObject({ type: 'done' })
+    expect(eventsB).toEqual([{ type: 'error', error: { type: 'insufficient_credits' } }])
+    expect(llmBCalled).toBe(false)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: 0 }),
+    ])
+  })
+
   it('残高が 0 のとき LLM を呼ばずに残高不足のエラーを返し 送信は「失敗」になる', async () => {
     const alice = await createUserWithConversation()
     // 今月分の付与を使い切った状態

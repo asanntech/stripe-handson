@@ -131,7 +131,8 @@ async function* generateReply(
     const granted = await deps.tx.run(async (repos) =>
       ok(await grantMonthlyCredits(repos, { userId, at: new Date() })),
     )
-    // 素朴版: ロックなしで確かめるので、同時に送信すると両方が通りうる（TOCTOU。第 4 章で直す）
+    // 残高は残高行をロックしてから読んだ値なので、コミット中の消費を待ってから判定できる。
+    // チェックを通ったあとに別の送信が消費して残高を超えることはありうる（仮押さえなし）。その分は超過ポリシーで扱う
     if (granted.ok && granted.value.balance <= 0) {
       yield await fail({ type: 'insufficient_credits' })
       return
