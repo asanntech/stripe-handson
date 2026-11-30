@@ -1,5 +1,7 @@
+import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
-import { eq } from 'drizzle-orm'
+import { waitUntilWaitingForLock } from '@test/helpers/lock'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -123,6 +125,76 @@ describe('残高の参照（getBalance）', () => {
       await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.type, 'expiration')),
     ).toEqual([
       expect.objectContaining({ userId: alice.id, amount: -30, creditGrantId: lastFree.id }),
+    ])
+  })
+
+  it('バリアで A→B の順に固定して同じ月の初回の残高参照を同時に行ったとき 付与は 1 回だけで 両方に残高 100 が返る', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const aGranted = createBarrier()
+    const bPid = Promise.withResolvers<number>()
+
+    // A: 今月分の付与を INSERT した直後（未コミット）で止め、B がロック待ちに入ってからコミットする
+    const resultA = getBalance(
+      {
+        tx: createTransactionManager(db, (t) => {
+          const creditGrantsA = createCreditGrantRepository(t)
+          return {
+            creditBalances: createCreditBalanceRepository(t),
+            creditGrants: {
+              ...creditGrantsA,
+              createMonthly: async (grant) => {
+                const created = await creditGrantsA.createMonthly(grant)
+                aGranted.open()
+                await waitUntilWaitingForLock(db, await bPid.promise)
+                return created
+              },
+            },
+            creditLedger: createCreditLedgerRepository(t),
+          }
+        }),
+      },
+      { userId: alice.id },
+    )
+    // B: A の付与のあとに始める。自分の pid を A に渡してから、残高行の取得に進む
+    const resultB = (async () => {
+      await aGranted.wait()
+      return getBalance(
+        {
+          tx: createTransactionManager(db, (t) => {
+            const creditBalancesB = createCreditBalanceRepository(t)
+            return {
+              creditBalances: {
+                ...creditBalancesB,
+                findOrCreate: async (userId) => {
+                  const { rows } = await t.execute<{ pid: number }>(
+                    sql`SELECT pg_backend_pid() AS pid`,
+                  )
+                  const pid = rows[0]?.pid
+                  if (pid === undefined) {
+                    // A が pid を待ち続けて固まらないよう、A 側にも失敗を伝える
+                    const error = new Error('準備: B の pg_backend_pid() が取得できませんでした')
+                    bPid.reject(error)
+                    throw error
+                  }
+                  bPid.resolve(pid)
+                  return creditBalancesB.findOrCreate(userId)
+                },
+              },
+              creditGrants: createCreditGrantRepository(t),
+              creditLedger: createCreditLedgerRepository(t),
+            }
+          }),
+        },
+        { userId: alice.id },
+      )
+    })()
+
+    expect(await Promise.all([resultA, resultB])).toEqual([{ balance: 100 }, { balance: 100 }])
+    expect(await db.select().from(creditGrants)).toHaveLength(1)
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(1)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: 100 }),
     ])
   })
 })
