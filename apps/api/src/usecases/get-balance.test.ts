@@ -4,6 +4,7 @@ import { waitUntilAnyWaitingForLock } from '@test/helpers/lock'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
+import { ok } from '@/domain/result'
 import { createDb } from '@/infrastructure/db/client'
 import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
 import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
@@ -15,6 +16,7 @@ import {
   users,
 } from '@/infrastructure/db/schema'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
+import { consumeCredits } from './consume-credits'
 import { getBalance } from './get-balance'
 
 describe('残高の参照（getBalance）', () => {
@@ -171,5 +173,71 @@ describe('残高の参照（getBalance）', () => {
     expect(await db.select().from(creditBalances)).toEqual([
       expect.objectContaining({ userId: alice.id, balance: 100 }),
     ])
+  })
+
+  it('バリアで 応答完了の消費（A）が残高行をロック中に 月が変わって初回の残高参照（B）をしたとき B は A のコミットを待ち 消費・失効・今月分の付与がすべて残高に反映される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 過去の月の無償付与（残り 30・失効済み）と、購入分（残り 50・失効なし）
+    const [, purchase] = await db
+      .insert(creditGrants)
+      .values([
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 30,
+          grantMonth: '2020-01-01',
+          expiresAt: new Date('2020-01-31T15:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'purchase',
+          amount: 50,
+          remaining: 50,
+          grantMonth: null,
+          expiresAt: null,
+        },
+      ])
+      .returning()
+    if (!purchase) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    // 残高 80 = 過去の月の無償 30 ＋ 購入分 50（今月分はまだ付与されていない）
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 80 })
+    const aRead = createBarrier()
+
+    // A: 18 クレジットの消費。付与を読んだあと、B が残高行のロック待ちに入るのを確かめてからコミットする
+    const consumptionA = createTransactionManager(db, (t) => {
+      const creditGrantsA = createCreditGrantRepository(t)
+      return {
+        creditBalances: createCreditBalanceRepository(t),
+        creditGrants: {
+          ...creditGrantsA,
+          findActive: async (key: { userId: string; at: Date }) => {
+            const grants = await creditGrantsA.findActive(key)
+            aRead.open()
+            await waitUntilAnyWaitingForLock(db)
+            return grants
+          },
+        },
+        creditLedger: createCreditLedgerRepository(t),
+      }
+    }).run(async (repos) =>
+      ok(await consumeCredits(repos, { userId: alice.id, credits: 18, at: new Date() })),
+    )
+    // B: A が読んだあとに始める。残高行で A のコミットを待ってから、失効と今月分の付与を行う
+    const resultB = (async () => {
+      await aRead.wait()
+      return balanceOf(alice.id)
+    })()
+    const [, balanceB] = await Promise.all([consumptionA, resultB])
+
+    // 80 − 18（消費）− 30（失効）+ 100（今月分）。ロックがないと B が 80 から計算して A の消費を上書きする
+    expect(balanceB).toEqual({ balance: 132 })
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: 132 }),
+    ])
+    expect(await db.select().from(creditGrants)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: purchase.id, remaining: 32 })]),
+    )
   })
 })
