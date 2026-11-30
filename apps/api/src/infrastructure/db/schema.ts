@@ -153,7 +153,7 @@ export const creditGrants = pgTable(
 )
 
 // 残高行。ユーザーごとに 1 行で、残高のキャッシュを持つ（正は付与の残量と台帳）。
-// 第 4 章でロックの起点にする。初回の残高参照・送信のときに作る
+// ロックの起点（クレジットを更新する Tx は最初にこの行を FOR UPDATE する）。初回の残高参照・送信のときに作る
 export const creditBalances = pgTable('credit_balances', {
   userId: uuid()
     .primaryKey()

@@ -14,8 +14,8 @@ export const consumeCredits = async (
   { creditBalances, creditGrants, creditLedger }: ConsumptionRepositories,
   { userId, credits, at }: { userId: string; credits: number; at: Date },
 ): Promise<void> => {
-  // 素朴版: 読んだ値から計算し、計算した値で上書きする（同時に更新すると Lost Update が起きる。第 4 章で直す）
-  const { balance } = await creditBalances.findOrCreate(userId)
+  // 残高行をロックしてから読む。同時の消費は A のコミットを待つので、読んだ値から計算して上書きしても Lost Update にならない
+  const { balance } = await creditBalances.findOrCreateForUpdate(userId)
   const grants = await creditGrants.findActive({ userId, at })
   const remainingOf = new Map(grants.map((grant) => [grant.grantId, grant.remaining]))
   // 付与の残量で足りなかった分（shortfall）の扱いは第 4 章（超過ポリシー）。ここでは引き当てた分だけ引く

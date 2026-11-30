@@ -20,7 +20,7 @@ describe('CreditBalanceRepository', () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
 
-    const creditBalance = await createCreditBalanceRepository(db).findOrCreate(alice.id)
+    const creditBalance = await createCreditBalanceRepository(db).findOrCreateForUpdate(alice.id)
 
     expect(creditBalance).toEqual({ balance: 0 })
     expect(await db.select().from(creditBalances)).toEqual([
@@ -32,10 +32,10 @@ describe('CreditBalanceRepository', () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
     const repository = createCreditBalanceRepository(db)
-    await repository.findOrCreate(alice.id)
+    await repository.findOrCreateForUpdate(alice.id)
 
     await repository.updateBalance({ userId: alice.id, balance: 70 })
 
-    expect(await repository.findOrCreate(alice.id)).toEqual({ balance: 70 })
+    expect(await repository.findOrCreateForUpdate(alice.id)).toEqual({ balance: 70 })
   })
 })

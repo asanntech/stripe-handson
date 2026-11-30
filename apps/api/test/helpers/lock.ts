@@ -24,3 +24,23 @@ export const waitUntilWaitingForLock = async (
   }
   throw new Error(`pid ${pid} がロック待ちに入らないまま ${timeoutMs}ms 経過しました`)
 }
+
+// テスト用 DB の中で、自分以外のいずれかの接続がロック待ちに入るまで待つ。
+// ユースケースの中で走る Tx のように、ブロックされる側の pid をテストから取得できないときに使う
+// （テストファイルは並列に実行しないので、待っているのは対象の Tx だけ）
+export const waitUntilAnyWaitingForLock = async (
+  observer: Db,
+  { timeoutMs = 5_000, intervalMs = 10 }: Options = {},
+): Promise<void> => {
+  const deadline = Date.now() + timeoutMs
+
+  while (Date.now() < deadline) {
+    const { rowCount } = await observer.execute(
+      sql`SELECT 1 FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`,
+    )
+    if (rowCount !== null && rowCount > 0) return
+    await setTimeout(intervalMs)
+  }
+  throw new Error(`ロック待ちに入る接続がないまま ${timeoutMs}ms 経過しました`)
+}

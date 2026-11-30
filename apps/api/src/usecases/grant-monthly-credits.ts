@@ -18,8 +18,8 @@ export const grantMonthlyCredits = async (
   { creditBalances, creditGrants, creditLedger }: MonthlyGrantRepositories,
   { userId, at }: { userId: string; at: Date },
 ): Promise<{ balance: number }> => {
-  // 素朴版: 読んだ値から計算し、計算した値で上書きする（同時に更新すると Lost Update が起きる。第 4 章で直す）
-  const { balance } = await creditBalances.findOrCreate(userId)
+  // 残高行をロックしてから読む（消費・ほかの残高参照と同時に走っても、読んだ値から上書きして Lost Update にならない）
+  const { balance } = await creditBalances.findOrCreateForUpdate(userId)
   let newBalance = balance
 
   // 前月までの無償付与の残りは繰り越さない（plan.md「月次付与と失効」）
