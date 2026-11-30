@@ -128,9 +128,11 @@ describe('残高の参照（getBalance）', () => {
     ])
   })
 
-  it('バリアで A→B の順に固定して同じ月の初回の残高参照を同時に行ったとき 付与は 1 回だけで 両方に残高 100 が返る', async () => {
+  it('バリアで A→B の順に固定して同じ月の初回の残高参照を同時に行ったとき 後の B は付与のユニーク制約で A のコミットを待ち 付与は 1 回だけになる', async () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 残高行は作成済みにしておく。ない場合は、B が残高行の主キーで先に待たされ、付与の制約まで届かない
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 0 })
     const aGranted = createBarrier()
     const bPid = Promise.withResolvers<number>()
 
@@ -156,17 +158,18 @@ describe('残高の参照（getBalance）', () => {
       },
       { userId: alice.id },
     )
-    // B: A の付与のあとに始める。自分の pid を A に渡してから、残高行の取得に進む
+    // B: A の付与のあとに始める。自分の pid を A に渡してから、今月分の付与の INSERT に進む（ここで A を待つ）
     const resultB = (async () => {
       await aGranted.wait()
       return getBalance(
         {
           tx: createTransactionManager(db, (t) => {
-            const creditBalancesB = createCreditBalanceRepository(t)
+            const creditGrantsB = createCreditGrantRepository(t)
             return {
-              creditBalances: {
-                ...creditBalancesB,
-                findOrCreate: async (userId) => {
+              creditBalances: createCreditBalanceRepository(t),
+              creditGrants: {
+                ...creditGrantsB,
+                createMonthly: async (grant) => {
                   const { rows } = await t.execute<{ pid: number }>(
                     sql`SELECT pg_backend_pid() AS pid`,
                   )
@@ -178,10 +181,9 @@ describe('残高の参照（getBalance）', () => {
                     throw error
                   }
                   bPid.resolve(pid)
-                  return creditBalancesB.findOrCreate(userId)
+                  return creditGrantsB.createMonthly(grant)
                 },
               },
-              creditGrants: createCreditGrantRepository(t),
               creditLedger: createCreditLedgerRepository(t),
             }
           }),
@@ -190,7 +192,9 @@ describe('残高の参照（getBalance）', () => {
       )
     })()
 
-    expect(await Promise.all([resultA, resultB])).toEqual([{ balance: 100 }, { balance: 100 }])
+    // B は A のコミット前に残高 0 を読んでいて、付与が衝突したので上書きもせず、その古い値を返す。
+    // 第 4 章で残高行をロックしてから読むようにしたら、B も 100 を返す
+    expect(await Promise.all([resultA, resultB])).toEqual([{ balance: 100 }, { balance: 0 }])
     expect(await db.select().from(creditGrants)).toHaveLength(1)
     expect(await db.select().from(creditLedgerEntries)).toHaveLength(1)
     expect(await db.select().from(creditBalances)).toEqual([
