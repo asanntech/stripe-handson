@@ -187,3 +187,92 @@ describe('CreditGrantRepository: 残量の上書き', () => {
     ).toEqual([{ grantId: id, remaining: 67 }])
   })
 })
+
+describe('CreditGrantRepository: 失効した付与の取得', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('失効した付与を取得したとき 失効日時を過ぎて残量があるものだけが返る', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [bob] = await db.insert(users).values({ name: 'bob' }).returning()
+    if (!bob) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const now = new Date('2026-11-01T00:00:00Z')
+    const inserted = await db
+      .insert(creditGrants)
+      .values([
+        // 返るもの: 失効日時を過ぎて残量がある / 失効日時ちょうど（findActive では返らない側）
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 30,
+          grantMonth: '2026-09-01',
+          expiresAt: new Date('2026-09-30T15:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 40,
+          grantMonth: '2026-10-01',
+          expiresAt: now,
+        },
+        // 返らないもの: 失効済みで残量 0 / 失効前 / 失効なし（購入分）/ 他のユーザーの付与
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 0,
+          grantMonth: '2026-08-01',
+          expiresAt: new Date('2026-08-31T15:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 100,
+          grantMonth: '2026-11-01',
+          expiresAt: new Date('2026-11-30T15:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'purchase',
+          amount: 500,
+          remaining: 500,
+          grantMonth: null,
+          expiresAt: null,
+        },
+        {
+          userId: bob.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 50,
+          grantMonth: '2026-10-01',
+          expiresAt: now,
+        },
+      ])
+      .returning()
+    const [september, october] = inserted
+    if (!september || !october) {
+      throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    }
+
+    const grants = await createCreditGrantRepository(db).findExpired({ userId: alice.id, at: now })
+
+    expect(grants).toEqual(
+      expect.arrayContaining([
+        { grantId: september.id, remaining: 30 },
+        { grantId: october.id, remaining: 40 },
+      ]),
+    )
+    expect(grants).toHaveLength(2)
+  })
+})

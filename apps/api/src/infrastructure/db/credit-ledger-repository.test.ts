@@ -81,4 +81,37 @@ describe('CreditLedgerRepository', () => {
       }),
     ])
   })
+
+  it('台帳に失効を記録したとき 種類「失効」・負の増減額で保存される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [grant] = await db
+      .insert(creditGrants)
+      .values({
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 30,
+        grantMonth: '2026-11-01',
+        expiresAt: new Date('2026-11-30T15:00:00Z'),
+      })
+      .returning()
+    if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+
+    await createCreditLedgerRepository(db).record({
+      userId: alice.id,
+      type: 'expiration',
+      amount: -30,
+      creditGrantId: grant.id,
+    })
+
+    expect(await db.select().from(creditLedgerEntries)).toEqual([
+      expect.objectContaining({
+        userId: alice.id,
+        type: 'expiration',
+        amount: -30,
+        creditGrantId: grant.id,
+      }),
+    ])
+  })
 })

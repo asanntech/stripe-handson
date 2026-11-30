@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { DbExecutor } from './client'
 import { creditGrants } from './schema'
@@ -30,6 +30,18 @@ export const createCreditGrantRepository = (db: DbExecutor): CreditGrantReposito
         sql`${creditGrants.expiresAt} ASC NULLS LAST`,
         asc(creditGrants.createdAt),
         asc(creditGrants.id),
+      ),
+
+  findExpired: ({ userId, at }) =>
+    db
+      .select({ grantId: creditGrants.id, remaining: creditGrants.remaining })
+      .from(creditGrants)
+      .where(
+        and(
+          eq(creditGrants.userId, userId),
+          gt(creditGrants.remaining, 0),
+          lte(creditGrants.expiresAt, at),
+        ),
       ),
 
   updateRemaining: async ({ grantId, remaining }) => {

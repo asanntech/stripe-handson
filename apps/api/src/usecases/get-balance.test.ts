@@ -1,4 +1,5 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -73,5 +74,55 @@ describe('残高の参照（getBalance）', () => {
     expect(result).toEqual({ balance: 82 })
     expect(await db.select().from(creditGrants)).toHaveLength(1)
     expect(await db.select().from(creditLedgerEntries)).toHaveLength(1)
+  })
+
+  it('月が変わって残高を参照したとき 前月の無償付与の残りは失効し（台帳に失効を記録）今月分が付与されて 無償分は 100 から始まる（購入分は残る）', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 過去の月の無償付与（残り 30・失効済み）と、購入分（残り 200・失効なし）
+    const [lastFree, purchase] = await db
+      .insert(creditGrants)
+      .values([
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 30,
+          grantMonth: '2020-01-01',
+          expiresAt: new Date('2020-01-31T15:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'purchase',
+          amount: 300,
+          remaining: 200,
+          grantMonth: null,
+          expiresAt: null,
+        },
+      ])
+      .returning()
+    if (!lastFree || !purchase) {
+      throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    }
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 230 })
+
+    const result = await balanceOf(alice.id)
+
+    // 230 − 30（失効）+ 100（今月分）
+    expect(result).toEqual({ balance: 300 })
+    const grants = await db.select().from(creditGrants)
+    expect(grants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: lastFree.id, remaining: 0 }),
+        expect.objectContaining({ id: purchase.id, remaining: 200 }),
+        expect.objectContaining({ source: 'monthly_free', amount: 100, remaining: 100 }),
+      ]),
+    )
+    expect(grants).toHaveLength(3)
+    expect(
+      await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.type, 'expiration')),
+    ).toEqual([
+      expect.objectContaining({ userId: alice.id, amount: -30, creditGrantId: lastFree.id }),
+    ])
   })
 })
