@@ -20,6 +20,7 @@ const MAX_TOKENS = 1024
 // conversation_not_found: 会話が存在しないか、他人の会話（存在を知らせないため区別しない）
 // llm_unavailable: LLM のストリームが途中で切れ、応答も usage も得られなかった
 // message_in_progress: 同じ client_message_id の送信が生成中で、返せる応答がない
+// insufficient_credits: 残高が 0 以下で送信できない（LLM は呼ばない）
 // duplicate_reply: 応答の二重保存を DB 制約が止めた（再送の排他をすり抜けたバグなので 500 にする）
 // model_price_not_found: モデルの単価が登録されていない（設定の不備なので 500 にする）
 // 想定外の DB エラー（接続断など）はここに含めず、例外のまま投げる（最上位で 500 になる）
@@ -29,6 +30,7 @@ export type SendMessageError =
   | { type: 'conversation_not_found' }
   | { type: 'llm_unavailable'; cause: LlmError }
   | { type: 'message_in_progress' }
+  | { type: 'insufficient_credits' }
 
 // delta を 0 回以上流したあと、done か error のどちらか 1 つで終わる（エラーは throw せず値で返す）
 export type SendMessageEvent =
@@ -125,10 +127,15 @@ async function* generateReply(
       return
     }
 
-    // 送信前に、その月の分を付与する（遅延付与）
-    await deps.tx.run(async (repos) =>
+    // 送信前に、その月の分を付与してから残高を確かめる（遅延付与 → 残高チェック）
+    const granted = await deps.tx.run(async (repos) =>
       ok(await grantMonthlyCredits(repos, { userId, at: new Date() })),
     )
+    // 素朴版: ロックなしで確かめるので、同時に送信すると両方が通りうる（TOCTOU。第 4 章で直す）
+    if (granted.ok && granted.value.balance <= 0) {
+      yield await fail({ type: 'insufficient_credits' })
+      return
+    }
 
     let response = ''
     let usage: LlmUsage | null = null
