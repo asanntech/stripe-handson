@@ -7,6 +7,7 @@ import type {
   NewUserMessage,
 } from '@/usecases/ports/message-repository'
 import type { ModelPriceRepository } from '@/usecases/ports/model-price-repository'
+import type { TransactionManager } from '@/usecases/ports/transaction-manager'
 import { runDetached } from './run-detached'
 
 // モデルは単一（クライアントからの選択はスコープ外）。max_tokens は第 4 章で残高から算出する
@@ -39,6 +40,8 @@ type Deps = {
   messages: MessageRepository
   modelPrices: ModelPriceRepository
   llm: LlmClient
+  // 完了の保存（応答・利用記録・送信の状態）を 1 つの Tx で行う
+  tx: TransactionManager<{ messages: MessageRepository }>
 }
 
 // 会話の持ち主の確認 → 受付（送信を「生成中」で INSERT）→ LLM のストリーミング（DB Tx の外）→ 完了の保存
@@ -134,15 +137,14 @@ async function* generateReply(
     // LlmClient は error で終わらなければ必ず done で終わる（usage がないのは実装のバグ）
     if (usage === null) throw new Error('LLM のストリームが done を返さずに終わりました')
 
-    const saved = await deps.messages.complete({
-      userMessageId,
-      content: response,
-      usage: {
-        modelPriceId: price.id,
-        ...usage,
-        credits: calculateCredits(usage, price),
-      },
-    })
+    const usageRecord = {
+      modelPriceId: price.id,
+      ...usage,
+      credits: calculateCredits(usage, price),
+    }
+    const saved = await deps.tx.run(({ messages }) =>
+      messages.complete({ userMessageId, content: response, usage: usageRecord }),
+    )
     if (!saved.ok) {
       yield await fail(saved.error)
       return

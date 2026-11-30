@@ -18,6 +18,7 @@ import {
   userMessages,
   users,
 } from '@/infrastructure/db/schema'
+import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 
 describe('MessageRepository: 受付 INSERT の競合', () => {
   // Tx A・Tx B・ロック待ちの観測用で 3 接続使う
@@ -183,13 +184,22 @@ describe('MessageRepository: 応答の保存', () => {
     const userMessageId = unwrap(accepted).id
 
     // 存在しない単価行を参照させ、利用記録の INSERT を FK 違反で失敗させる
-    // 想定外の DB エラーは Result にせず、例外のまま投げる
-    const error = await repository
-      .complete({
-        userMessageId,
-        content: '応答',
-        usage: { modelPriceId: crypto.randomUUID(), inputTokens: 10, outputTokens: 30, credits: 1 },
-      })
+    // 想定外の DB エラーは Result にせず、例外のまま投げる。complete は呼び出し側の Tx の中で呼ぶ
+    const error = await createTransactionManager(db, (t) => ({
+      messages: createMessageRepository(t),
+    }))
+      .run(({ messages }) =>
+        messages.complete({
+          userMessageId,
+          content: '応答',
+          usage: {
+            modelPriceId: crypto.randomUUID(),
+            inputTokens: 10,
+            outputTokens: 30,
+            credits: 1,
+          },
+        }),
+      )
       .then(
         () => null,
         (caught: unknown) => caught,

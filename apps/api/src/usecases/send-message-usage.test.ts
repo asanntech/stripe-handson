@@ -13,6 +13,7 @@ import {
   userMessages,
   users,
 } from '@/infrastructure/db/schema'
+import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { FakeLlmClient } from '@/infrastructure/llm/fake-llm-client'
 import type { LlmClient } from '@/usecases/ports/llm-client'
 import { MODEL, type SendMessageEvent, type SendMessageInput, sendMessage } from './send-message'
@@ -28,6 +29,7 @@ describe('メッセージ送信の利用履歴（sendMessage）', () => {
         messages: createMessageRepository(db),
         modelPrices: createModelPriceRepository(db),
         llm,
+        tx: createTransactionManager(db, (t) => ({ messages: createMessageRepository(t) })),
       },
       input,
     )
