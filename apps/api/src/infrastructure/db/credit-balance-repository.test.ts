@@ -28,7 +28,7 @@ describe('CreditBalanceRepository', () => {
     ])
   })
 
-  it('残高を書き戻したとき 次に取得すると書き戻した値が返る', async () => {
+  it('計算した残高で上書きしたとき 次に取得すると その値が返る', async () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
     const repository = createCreditBalanceRepository(db)

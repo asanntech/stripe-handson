@@ -154,3 +154,33 @@ describe('CreditGrantRepository: 有効な付与の取得', () => {
     expect(grants).toEqual([])
   })
 })
+
+describe('CreditGrantRepository: 残量の上書き', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('計算した残量で付与を上書きしたとき 次に取得すると その残量で返る', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const repository = createCreditGrantRepository(db)
+    const { id } = await repository.createMonthly({
+      userId: alice.id,
+      amount: 100,
+      grantMonth: '2026-11-01',
+      expiresAt: new Date('2026-11-30T15:00:00Z'),
+    })
+
+    await repository.updateRemaining({ grantId: id, remaining: 67 })
+
+    expect(
+      await repository.findActive({ userId: alice.id, at: new Date('2026-11-15T00:00:00Z') }),
+    ).toEqual([{ grantId: id, remaining: 67 }])
+  })
+})

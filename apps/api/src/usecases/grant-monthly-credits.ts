@@ -17,7 +17,7 @@ export const grantMonthlyCredits = async (
   { creditBalances, creditGrants, creditLedger }: MonthlyGrantRepositories,
   { userId, at }: { userId: string; at: Date },
 ): Promise<{ balance: number }> => {
-  // 素朴版: 読んで計算して書き戻す（同時に更新すると Lost Update が起きる。第 4 章で直す）
+  // 素朴版: 読んだ値から計算し、計算した値で上書きする（同時に更新すると Lost Update が起きる。第 4 章で直す）
   const { balance } = await creditBalances.findOrCreate(userId)
   const grant = await creditGrants.createMonthly({
     userId,

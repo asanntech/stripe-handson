@@ -1,7 +1,7 @@
-// 台帳の記録。amount は残高の増減（付与は正）
+// 台帳の記録。amount は残高の増減（付与は正、消費は負）
 export type NewCreditLedgerEntry = {
   userId: string
-  type: 'monthly_grant'
+  type: 'monthly_grant' | 'consumption'
   amount: number
   creditGrantId: string
 }

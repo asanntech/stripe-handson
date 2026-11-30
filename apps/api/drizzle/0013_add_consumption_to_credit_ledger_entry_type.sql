@@ -1,0 +1,1 @@
+ALTER TYPE "public"."credit_ledger_entry_type" ADD VALUE 'consumption';

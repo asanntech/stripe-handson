@@ -31,4 +31,8 @@ export const createCreditGrantRepository = (db: DbExecutor): CreditGrantReposito
         asc(creditGrants.createdAt),
         asc(creditGrants.id),
       ),
+
+  updateRemaining: async ({ grantId, remaining }) => {
+    await db.update(creditGrants).set({ remaining }).where(eq(creditGrants.id, grantId))
+  },
 })

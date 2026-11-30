@@ -155,8 +155,11 @@ export const creditBalances = pgTable('credit_balances', {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 })
 
-// 台帳の記録の種類。monthly_grant: 月次の無償付与（消費・失効などは使う章で足す）
-export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', ['monthly_grant'])
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費（失効などは使う章で足す）
+export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
+  'monthly_grant',
+  'consumption',
+])
 
 // 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）
 export const creditLedgerEntries = pgTable('credit_ledger_entries', {

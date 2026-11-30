@@ -1,4 +1,5 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -10,6 +11,7 @@ import { createMessageRepository } from '@/infrastructure/db/message-repository'
 import { createModelPriceRepository } from '@/infrastructure/db/model-price-repository'
 import {
   conversations,
+  creditBalances,
   creditGrants,
   creditLedgerEntries,
   modelPrices,
@@ -94,11 +96,42 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
       }),
     ])
     const [grant] = grantsWhenLlmCalled
-    expect(await db.select().from(creditLedgerEntries)).toEqual([
+    expect(
+      await db
+        .select()
+        .from(creditLedgerEntries)
+        .where(eq(creditLedgerEntries.type, 'monthly_grant')),
+    ).toEqual([
       expect.objectContaining({
         userId: alice.userId,
         type: 'monthly_grant',
         amount: 100,
+        creditGrantId: grant?.id,
+      }),
+    ])
+  })
+
+  it('応答が完了したとき 消費クレジットが 付与の残量・残高から引かれ 台帳に消費の記録が残る', async () => {
+    const alice = await createUserWithConversation()
+    // 1,000 × 3,000 / 1M + 1,000 × 15,000 / 1M = 3 + 15 = 18 クレジット（出力は max_tokens 以内に収める）
+    const llm = new FakeLlmClient(() => ({ inputTokens: 1_000, outputTokens: 1_000 }))
+
+    await collect(send(llm, { ...alice, clientMessageId: crypto.randomUUID(), content: 'hi' }))
+
+    const [grant] = await db.select().from(creditGrants)
+    expect(grant).toMatchObject({ amount: 100, remaining: 82 })
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: 82 }),
+    ])
+    expect(
+      await db
+        .select()
+        .from(creditLedgerEntries)
+        .where(eq(creditLedgerEntries.type, 'consumption')),
+    ).toEqual([
+      expect.objectContaining({
+        userId: alice.userId,
+        amount: -18,
         creditGrantId: grant?.id,
       }),
     ])

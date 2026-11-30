@@ -9,6 +9,7 @@ import type {
 } from '@/usecases/ports/message-repository'
 import type { ModelPriceRepository } from '@/usecases/ports/model-price-repository'
 import type { TransactionManager } from '@/usecases/ports/transaction-manager'
+import { type ConsumptionRepositories, consumeCredits } from './consume-credits'
 import { grantMonthlyCredits, type MonthlyGrantRepositories } from './grant-monthly-credits'
 import { runDetached } from './run-detached'
 
@@ -42,8 +43,10 @@ type Deps = {
   messages: MessageRepository
   modelPrices: ModelPriceRepository
   llm: LlmClient
-  // 送信前の月次付与と、完了の保存（応答・利用記録・送信の状態）を、それぞれ 1 つの Tx で行う
-  tx: TransactionManager<{ messages: MessageRepository } & MonthlyGrantRepositories>
+  // 送信前の月次付与と、完了の保存（応答・利用記録・送信の状態・消費）を、それぞれ 1 つの Tx で行う
+  tx: TransactionManager<
+    { messages: MessageRepository } & MonthlyGrantRepositories & ConsumptionRepositories
+  >
 }
 
 // 会話の持ち主の確認 → 受付（送信を「生成中」で INSERT）→ 月次付与 → LLM のストリーミング（DB Tx の外）→ 完了の保存
@@ -150,9 +153,21 @@ async function* generateReply(
       ...usage,
       credits: calculateCredits(usage, price),
     }
-    const saved = await deps.tx.run(({ messages }) =>
-      messages.complete({ userMessageId, content: response, usage: usageRecord }),
-    )
+    // 応答・利用記録の保存と消費を同じ Tx で行う（どちらかだけが残らないように）
+    const saved = await deps.tx.run(async ({ messages, ...creditRepositories }) => {
+      const completed = await messages.complete({
+        userMessageId,
+        content: response,
+        usage: usageRecord,
+      })
+      if (!completed.ok) return completed
+      await consumeCredits(creditRepositories, {
+        userId,
+        credits: usageRecord.credits,
+        at: new Date(),
+      })
+      return completed
+    })
     if (!saved.ok) {
       yield await fail(saved.error)
       return
