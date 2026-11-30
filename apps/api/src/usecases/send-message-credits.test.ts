@@ -1,7 +1,9 @@
+import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
+import { monthlyGrantPeriod } from '@/domain/monthly-grant'
 import { createDb } from '@/infrastructure/db/client'
 import { createConversationRepository } from '@/infrastructure/db/conversation-repository'
 import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
@@ -20,14 +22,20 @@ import {
 } from '@/infrastructure/db/schema'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { FakeLlmClient } from '@/infrastructure/llm/fake-llm-client'
+import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { LlmClient } from '@/usecases/ports/llm-client'
 import { MODEL, type SendMessageEvent, type SendMessageInput, sendMessage } from './send-message'
 
 describe('メッセージ送信のクレジット（sendMessage）', () => {
   const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
 
-  // 依存は本物のリポジトリ（実 PostgreSQL）を渡し、LLM だけ Fake にする（.claude/rules/testing.md）
-  const send = (llm: LlmClient, input: SendMessageInput) =>
+  // 依存は本物のリポジトリ（実 PostgreSQL）を渡し、LLM だけ Fake にする（.claude/rules/testing.md）。
+  // 競合テストでは、Tx の中の付与のリポジトリを包んで実行順序を固定する（wrapCreditGrants）
+  const send = (
+    llm: LlmClient,
+    input: SendMessageInput,
+    wrapCreditGrants: (repository: CreditGrantRepository) => CreditGrantRepository = (r) => r,
+  ) =>
     sendMessage(
       {
         conversations: createConversationRepository(db),
@@ -37,7 +45,7 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
         tx: createTransactionManager(db, (t) => ({
           messages: createMessageRepository(t),
           creditBalances: createCreditBalanceRepository(t),
-          creditGrants: createCreditGrantRepository(t),
+          creditGrants: wrapCreditGrants(createCreditGrantRepository(t)),
           creditLedger: createCreditLedgerRepository(t),
         })),
       },
@@ -157,5 +165,85 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
         .from(creditLedgerEntries)
         .where(eq(creditLedgerEntries.type, 'consumption')),
     ).toHaveLength(1)
+  })
+
+  it('バリアで A→B の順に固定して 2 つの送信の消費を同時に行ったとき 残高・付与の残量は B の消費しか反映されない（Lost Update の再現）が 台帳には両方の消費が残る', async () => {
+    const alice = await createUserWithConversation()
+    // 今月分の付与（100）と残高を用意しておく（送信前の月次付与では何も起きない）
+    const [grant] = await db
+      .insert(creditGrants)
+      .values({
+        userId: alice.userId,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 100,
+        ...monthlyGrantPeriod(new Date()),
+      })
+      .returning()
+    if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 100 })
+    // A は 18 クレジット（1,000 × 3,000 / 1M + 1,000 × 15,000 / 1M）
+    const llmA = new FakeLlmClient(() => ({ inputTokens: 1_000, outputTokens: 1_000 }))
+    // B は 15 クレジット（2,000 × 3,000 / 1M + 600 × 15,000 / 1M）
+    const llmB = new FakeLlmClient(() => ({ inputTokens: 2_000, outputTokens: 600 }))
+    const aRead = createBarrier()
+    const bRead = createBarrier()
+    const aCommitted = createBarrier()
+
+    // A: 消費の Tx で付与を読んだあと、B も読み終えるのを待ってから、計算した値で上書きしてコミットする
+    const sendA = collect(
+      send(
+        llmA,
+        { ...alice, clientMessageId: crypto.randomUUID(), content: 'A' },
+        (repository) => ({
+          ...repository,
+          findActive: async (key) => {
+            const grants = await repository.findActive(key)
+            aRead.open()
+            await bRead.wait()
+            return grants
+          },
+        }),
+      ),
+    ).finally(() => aCommitted.open())
+    // B: A が読んだあとに付与を読み、A のコミットを待ってから、古い読み取りから計算した値で上書きする
+    const sendB = collect(
+      send(
+        llmB,
+        { ...alice, clientMessageId: crypto.randomUUID(), content: 'B' },
+        (repository) => ({
+          ...repository,
+          findActive: async (key) => {
+            await aRead.wait()
+            const grants = await repository.findActive(key)
+            bRead.open()
+            await aCommitted.wait()
+            return grants
+          },
+        }),
+      ),
+    )
+    await Promise.all([sendA, sendB])
+
+    // 本来は 100 − 18 − 15 = 67。B が A の消費を知らないまま 100 − 15 で上書きし、A の消費が失われる。
+    // 第 4 章でロックを入れたら、期待値を 67 に直す
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: 85 }),
+    ])
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: grant.id, remaining: 85 }),
+    ])
+    // 台帳は追記なので、両方の消費が残る（台帳の合計 100 − 33 = 67 と残高 85 が食い違う）
+    expect(
+      await db
+        .select()
+        .from(creditLedgerEntries)
+        .where(eq(creditLedgerEntries.type, 'consumption')),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ amount: -18, creditGrantId: grant.id }),
+        expect.objectContaining({ amount: -15, creditGrantId: grant.id }),
+      ]),
+    )
   })
 })
