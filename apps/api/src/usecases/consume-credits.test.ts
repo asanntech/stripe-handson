@@ -1,0 +1,86 @@
+import { truncateAllTables } from '@test/helpers/database'
+import { asc } from 'drizzle-orm'
+import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { requireEnv } from '@/config'
+import { createDb } from '@/infrastructure/db/client'
+import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
+import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
+import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-repository'
+import {
+  creditBalances,
+  creditGrants,
+  creditLedgerEntries,
+  users,
+} from '@/infrastructure/db/schema'
+import { consumeCredits } from './consume-credits'
+
+describe('クレジットの消費（consumeCredits）', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  // 依存は本物のリポジトリ（実 PostgreSQL）を渡す（.claude/rules/testing.md）
+  const repositories = {
+    creditBalances: createCreditBalanceRepository(db),
+    creditGrants: createCreditGrantRepository(db),
+    creditLedger: createCreditLedgerRepository(db),
+  }
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('複数の付与があるとき 失効が早い付与（無償）から先に消費され 足りない分は購入分から引かれる', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 購入分（失効なし）を先に作っても、失効が早い無償分から消費される
+    const [purchase, free] = await db
+      .insert(creditGrants)
+      .values([
+        {
+          userId: alice.id,
+          source: 'purchase',
+          amount: 500,
+          remaining: 500,
+          grantMonth: null,
+          expiresAt: null,
+          createdAt: new Date('2026-11-01T00:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 10,
+          grantMonth: '2026-11-01',
+          expiresAt: new Date('2026-11-30T15:00:00Z'),
+          createdAt: new Date('2026-11-02T00:00:00Z'),
+        },
+      ])
+      .returning()
+    if (!purchase || !free) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 510 })
+
+    await consumeCredits(repositories, {
+      userId: alice.id,
+      credits: 18,
+      at: new Date('2026-11-15T00:00:00Z'),
+    })
+
+    // 無償分 10 を使い切り、残り 8 を購入分から引く
+    expect(await db.select().from(creditGrants).orderBy(asc(creditGrants.createdAt))).toEqual([
+      expect.objectContaining({ id: purchase.id, remaining: 492 }),
+      expect.objectContaining({ id: free.id, remaining: 0 }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: 492 }),
+    ])
+    expect(
+      await db.select().from(creditLedgerEntries).orderBy(asc(creditLedgerEntries.amount)),
+    ).toEqual([
+      expect.objectContaining({ type: 'consumption', amount: -10, creditGrantId: free.id }),
+      expect.objectContaining({ type: 'consumption', amount: -8, creditGrantId: purchase.id }),
+    ])
+  })
+})
