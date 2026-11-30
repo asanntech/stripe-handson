@@ -1,0 +1,36 @@
+import { monthlyGrantPeriod } from '@/domain/monthly-grant'
+import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-repository'
+import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
+import type { CreditLedgerRepository } from '@/usecases/ports/credit-ledger-repository'
+
+// 月次の無償付与の額（plan.md「月次付与と失効」）
+const MONTHLY_FREE_CREDITS = 100
+
+export type MonthlyGrantRepositories = {
+  creditBalances: CreditBalanceRepository
+  creditGrants: CreditGrantRepository
+  creditLedger: CreditLedgerRepository
+}
+
+// その月の分を付与し、付与後の残高を返す（遅延付与。残高参照・送信の Tx の中で呼ぶ）
+export const grantMonthlyCredits = async (
+  { creditBalances, creditGrants, creditLedger }: MonthlyGrantRepositories,
+  { userId, at }: { userId: string; at: Date },
+): Promise<{ balance: number }> => {
+  // 素朴版: 読んで計算して書き戻す（同時に更新すると Lost Update が起きる。第 4 章で直す）
+  const { balance } = await creditBalances.findOrCreate(userId)
+  const grant = await creditGrants.createMonthly({
+    userId,
+    amount: MONTHLY_FREE_CREDITS,
+    ...monthlyGrantPeriod(at),
+  })
+  await creditLedger.record({
+    userId,
+    type: 'monthly_grant',
+    amount: MONTHLY_FREE_CREDITS,
+    creditGrantId: grant.id,
+  })
+  const newBalance = balance + MONTHLY_FREE_CREDITS
+  await creditBalances.updateBalance({ userId, balance: newBalance })
+  return { balance: newBalance }
+}
