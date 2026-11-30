@@ -83,4 +83,51 @@ describe('クレジットの消費（consumeCredits）', () => {
       expect.objectContaining({ type: 'consumption', amount: -8, creditGrantId: purchase.id }),
     ])
   })
+
+  it('失効日時を過ぎた付与に残量があるとき（失効バッチ未実行）その付与からは消費しない', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 生成中に月をまたいだ場合など、前月の無償付与がまだ失効処理されずに残っている
+    const [expired, purchase] = await db
+      .insert(creditGrants)
+      .values([
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 50,
+          grantMonth: '2026-10-01',
+          expiresAt: new Date('2026-10-31T15:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'purchase',
+          amount: 500,
+          remaining: 500,
+          grantMonth: null,
+          expiresAt: null,
+        },
+      ])
+      .returning()
+    if (!expired || !purchase) {
+      throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    }
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 550 })
+
+    await consumeCredits(repositories, {
+      userId: alice.id,
+      credits: 18,
+      at: new Date('2026-11-01T00:00:00Z'),
+    })
+
+    expect(await db.select().from(creditGrants)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: expired.id, remaining: 50 }),
+        expect.objectContaining({ id: purchase.id, remaining: 482 }),
+      ]),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toEqual([
+      expect.objectContaining({ type: 'consumption', amount: -18, creditGrantId: purchase.id }),
+    ])
+  })
 })
