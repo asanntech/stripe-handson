@@ -2,6 +2,9 @@ import { serve } from '@hono/node-server'
 import { requireEnv } from './config'
 import { createDb } from './infrastructure/db/client'
 import { createConversationRepository } from './infrastructure/db/conversation-repository'
+import { createCreditBalanceRepository } from './infrastructure/db/credit-balance-repository'
+import { createCreditGrantRepository } from './infrastructure/db/credit-grant-repository'
+import { createCreditLedgerRepository } from './infrastructure/db/credit-ledger-repository'
 import { createDatabaseHealthCheck } from './infrastructure/db/health-check'
 import { createMessageRepository } from './infrastructure/db/message-repository'
 import { createModelPriceRepository } from './infrastructure/db/model-price-repository'
@@ -11,6 +14,7 @@ import { FakeLlmClient } from './infrastructure/llm/fake-llm-client'
 import { createHonoApp } from './interfaces/hono/app'
 import { authenticate } from './usecases/authenticate'
 import { createConversation } from './usecases/create-conversation'
+import { getBalance } from './usecases/get-balance'
 import { sendMessage } from './usecases/send-message'
 
 // コンポジションルート: 依存を組み立ててサーバーを起動するだけ（ロジックは置かない）
@@ -27,6 +31,17 @@ const app = createHonoApp({
   checkDatabase: createDatabaseHealthCheck(db),
   authenticate: (input) => authenticate({ users }, input),
   createConversation: (input) => createConversation({ conversations }, input),
+  getBalance: (input) =>
+    getBalance(
+      {
+        tx: createTransactionManager(db, (t) => ({
+          creditBalances: createCreditBalanceRepository(t),
+          creditGrants: createCreditGrantRepository(t),
+          creditLedger: createCreditLedgerRepository(t),
+        })),
+      },
+      input,
+    ),
   sendMessage: (input) =>
     sendMessage(
       {

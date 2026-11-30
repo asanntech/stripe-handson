@@ -16,6 +16,11 @@ export const router = orpc.router({
       context.createConversation({ userId: context.userId }),
     ),
   },
+  balance: {
+    get: authedOrpc.balance.get.handler(({ context }) =>
+      context.getBalance({ userId: context.userId }),
+    ),
+  },
   messages: {
     send: authedOrpc.messages.send.handler(async function* ({ input, context, errors }) {
       const events = context.sendMessage({ ...input, userId: context.userId })

@@ -1,5 +1,8 @@
 import type { Db } from '@/infrastructure/db/client'
 import { createConversationRepository } from '@/infrastructure/db/conversation-repository'
+import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
+import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
+import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-repository'
 import { createDatabaseHealthCheck } from '@/infrastructure/db/health-check'
 import { createMessageRepository } from '@/infrastructure/db/message-repository'
 import { createModelPriceRepository } from '@/infrastructure/db/model-price-repository'
@@ -9,6 +12,7 @@ import { FakeLlmClient } from '@/infrastructure/llm/fake-llm-client'
 import type { RpcContext } from '@/interfaces/orpc/setup'
 import { authenticate } from '@/usecases/authenticate'
 import { createConversation } from '@/usecases/create-conversation'
+import { getBalance } from '@/usecases/get-balance'
 import type { LlmClient } from '@/usecases/ports/llm-client'
 import { sendMessage } from '@/usecases/send-message'
 
@@ -29,6 +33,17 @@ export const createTestRpcContext = ({
     checkDatabase: createDatabaseHealthCheck(db),
     authenticate: (input) => authenticate({ users }, input),
     createConversation: (input) => createConversation({ conversations }, input),
+    getBalance: (input) =>
+      getBalance(
+        {
+          tx: createTransactionManager(db, (t) => ({
+            creditBalances: createCreditBalanceRepository(t),
+            creditGrants: createCreditGrantRepository(t),
+            creditLedger: createCreditLedgerRepository(t),
+          })),
+        },
+        input,
+      ),
     sendMessage: (input) =>
       sendMessage(
         {
