@@ -32,6 +32,7 @@ export const contract = {
           status: 409,
           message: 'A message with the same clientMessageId is still being generated',
         },
+        INSUFFICIENT_CREDITS: { status: 402, message: 'Not enough credits to send a message' },
       })
       .input(
         z.object({

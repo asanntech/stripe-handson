@@ -39,8 +39,8 @@ export const router = orpc.router({
             throw errors.MESSAGE_IN_PROGRESS()
           case 'llm_unavailable':
             throw errors.LLM_UNAVAILABLE({ cause: error })
-          // 残高不足は次の行で 402 にする（今は 500）
           case 'insufficient_credits':
+            throw errors.INSUFFICIENT_CREDITS()
           case 'duplicate_reply':
           case 'model_price_not_found':
             throw new ORPCError('INTERNAL_SERVER_ERROR', { cause: error })
