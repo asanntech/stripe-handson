@@ -5,6 +5,7 @@ import { DatabaseError } from 'pg'
 // https://www.postgresql.org/docs/current/errcodes-appendix.html
 export const PG_ERROR_CODE = {
   lockNotAvailable: '55P03',
+  deadlockDetected: '40P01',
 } as const
 
 // SQLSTATE は Drizzle ではなくドライバー（pg）の DatabaseError が持つ。
