@@ -12,17 +12,20 @@ import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-
 import { createMessageRepository } from '@/infrastructure/db/message-repository'
 import { createModelPriceRepository } from '@/infrastructure/db/model-price-repository'
 import {
+  assistantMessages,
   conversations,
   creditBalances,
   creditGrants,
   creditLedgerEntries,
   modelPrices,
   models,
+  usageRecords,
   userMessages,
   users,
 } from '@/infrastructure/db/schema'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { FakeLlmClient } from '@/infrastructure/llm/fake-llm-client'
+import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-repository'
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { LlmClient } from '@/usecases/ports/llm-client'
 import { MODEL, type SendMessageEvent, type SendMessageInput, sendMessage } from './send-message'
@@ -31,11 +34,14 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
   const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
 
   // 依存は本物のリポジトリ（実 PostgreSQL）を渡し、LLM だけ Fake にする（.claude/rules/testing.md）。
-  // 競合テストでは、Tx の中の付与のリポジトリを包んで実行順序を固定する（wrapCreditGrants）
+  // 競合・失敗のテストでは、Tx の中のリポジトリを包んで実行順序を固定したり失敗させたりする（wrap）
   const send = (
     llm: LlmClient,
     input: SendMessageInput,
-    wrapCreditGrants: (repository: CreditGrantRepository) => CreditGrantRepository = (r) => r,
+    wrap: {
+      creditBalances?: (repository: CreditBalanceRepository) => CreditBalanceRepository
+      creditGrants?: (repository: CreditGrantRepository) => CreditGrantRepository
+    } = {},
   ) =>
     sendMessage(
       {
@@ -45,8 +51,8 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
         llm,
         tx: createTransactionManager(db, (t) => ({
           messages: createMessageRepository(t),
-          creditBalances: createCreditBalanceRepository(t),
-          creditGrants: wrapCreditGrants(createCreditGrantRepository(t)),
+          creditBalances: (wrap.creditBalances ?? ((r) => r))(createCreditBalanceRepository(t)),
+          creditGrants: (wrap.creditGrants ?? ((r) => r))(createCreditGrantRepository(t)),
           creditLedger: createCreditLedgerRepository(t),
         })),
       },
@@ -196,15 +202,17 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
       send(
         llmA,
         { ...alice, clientMessageId: crypto.randomUUID(), content: 'A' },
-        (repository) => ({
-          ...repository,
-          findActive: async (key) => {
-            const grants = await repository.findActive(key)
-            aRead.open()
-            await bRead.wait()
-            return grants
-          },
-        }),
+        {
+          creditGrants: (repository) => ({
+            ...repository,
+            findActive: async (key) => {
+              const grants = await repository.findActive(key)
+              aRead.open()
+              await bRead.wait()
+              return grants
+            },
+          }),
+        },
       ),
     ).finally(() => aCommitted.open())
     // B: A が読んだあとに付与を読み、A のコミットを待ってから、古い読み取りから計算した値で上書きする
@@ -212,16 +220,18 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
       send(
         llmB,
         { ...alice, clientMessageId: crypto.randomUUID(), content: 'B' },
-        (repository) => ({
-          ...repository,
-          findActive: async (key) => {
-            await aRead.wait()
-            const grants = await repository.findActive(key)
-            bRead.open()
-            await aCommitted.wait()
-            return grants
-          },
-        }),
+        {
+          creditGrants: (repository) => ({
+            ...repository,
+            findActive: async (key) => {
+              await aRead.wait()
+              const grants = await repository.findActive(key)
+              bRead.open()
+              await aCommitted.wait()
+              return grants
+            },
+          }),
+        },
       ),
     )
     await Promise.all([sendA, sendB])
@@ -273,6 +283,55 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
 
     expect(events).toEqual([{ type: 'error', error: { type: 'insufficient_credits' } }])
     expect(llmCalled).toBe(false)
+    expect(
+      await db.select().from(userMessages).where(eq(userMessages.clientMessageId, clientMessageId)),
+    ).toEqual([expect.objectContaining({ status: 'failed' })])
+  })
+
+  it('消費の途中で保存が失敗したとき 応答・利用記録・消費がまとめてロールバックされ 残高は変わらず 送信は「失敗」になる', async () => {
+    const alice = await createUserWithConversation()
+    const [grant] = await db
+      .insert(creditGrants)
+      .values({
+        userId: alice.userId,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 100,
+        ...monthlyGrantPeriod(new Date()),
+      })
+      .returning()
+    if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 100 })
+    const llm = new FakeLlmClient(() => ({ inputTokens: 1_000, outputTokens: 1_000 }))
+    const clientMessageId = crypto.randomUUID()
+    const failure = new Error('残高の上書きに失敗した')
+
+    // 完了の Tx の最後の書き込み（残高の上書き）で失敗させる。送信前の月次付与では残高を上書きしない
+    const events = collect(
+      send(
+        llm,
+        { ...alice, clientMessageId, content: 'hi' },
+        {
+          creditBalances: (repository) => ({
+            ...repository,
+            updateBalance: async () => {
+              throw failure
+            },
+          }),
+        },
+      ),
+    )
+
+    await expect(events).rejects.toBe(failure)
+    expect(await db.select().from(assistantMessages)).toEqual([])
+    expect(await db.select().from(usageRecords)).toEqual([])
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: grant.id, remaining: 100 }),
+    ])
+    expect(await db.select().from(creditLedgerEntries)).toEqual([])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: 100 }),
+    ])
     expect(
       await db.select().from(userMessages).where(eq(userMessages.clientMessageId, clientMessageId)),
     ).toEqual([expect.objectContaining({ status: 'failed' })])
