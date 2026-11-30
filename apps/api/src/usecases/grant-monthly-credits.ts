@@ -12,7 +12,7 @@ export type MonthlyGrantRepositories = {
   creditLedger: CreditLedgerRepository
 }
 
-// その月の分を付与し、付与後の残高を返す（遅延付与。残高参照・送信の Tx の中で呼ぶ）
+// その月の分が未付与なら付与し、残高を返す（遅延付与。残高参照・送信の Tx の中で呼ぶ）
 export const grantMonthlyCredits = async (
   { creditBalances, creditGrants, creditLedger }: MonthlyGrantRepositories,
   { userId, at }: { userId: string; at: Date },
@@ -24,6 +24,8 @@ export const grantMonthlyCredits = async (
     amount: MONTHLY_FREE_CREDITS,
     ...monthlyGrantPeriod(at),
   })
+  // 今月分は付与済み
+  if (grant === null) return { balance }
   await creditLedger.record({
     userId,
     type: 'monthly_grant',

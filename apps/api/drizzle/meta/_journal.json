@@ -99,6 +99,13 @@
       "when": 1796017101714,
       "tag": "0013_add_consumption_to_credit_ledger_entry_type",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796019060378,
+      "tag": "0014_add_unique_monthly_grant",
+      "breakpoints": true
     }
   ]
 }

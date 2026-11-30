@@ -130,20 +130,27 @@ export const usageRecords = pgTable(
 export const creditGrantSource = pgEnum('credit_grant_source', ['monthly_free', 'purchase'])
 
 // クレジット付与。残高は付与ごとの残量に分かれていて、消費は失効が早い付与から引く（plan.md「クレジットモデル」）
-export const creditGrants = pgTable('credit_grants', {
-  id: uuid().primaryKey().defaultRandom(),
-  userId: uuid()
-    .notNull()
-    .references(() => users.id),
-  source: creditGrantSource().notNull(),
-  amount: integer().notNull(),
-  remaining: integer().notNull(),
-  // 無償付与の対象月（その月の 1 日）。購入分は null
-  grantMonth: date({ mode: 'string' }),
-  // 失効日時。購入分は失効しないので null
-  expiresAt: timestamp({ withTimezone: true }),
-  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-})
+export const creditGrants = pgTable(
+  'credit_grants',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    source: creditGrantSource().notNull(),
+    amount: integer().notNull(),
+    remaining: integer().notNull(),
+    // 無償付与の対象月（その月の 1 日）。購入分は null
+    grantMonth: date({ mode: 'string' }),
+    // 失効日時。購入分は失効しないので null
+    expiresAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // 無償付与はユーザーごとに月 1 回だけ（二重付与を止める最後の砦）。購入分は grant_month が null なので対象外
+    unique('credit_grants_user_id_grant_month_unique').on(t.userId, t.grantMonth),
+  ],
+)
 
 // 残高行。ユーザーごとに 1 行で、残高のキャッシュを持つ（正は付与の残量と台帳）。
 // 第 4 章でロックの起点にする。初回の残高参照・送信のときに作る

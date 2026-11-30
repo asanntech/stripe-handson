@@ -59,4 +59,19 @@ describe('残高の参照（getBalance）', () => {
       }),
     ])
   })
+
+  it('同じ月に 2 回目の残高参照をしたとき 再付与されず その時点の残高が返る', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    await balanceOf(alice.id)
+    // 1 回目のあとに 18 消費した状態にする（再付与されれば 182 になる）
+    await db.update(creditBalances).set({ balance: 82 })
+    await db.update(creditGrants).set({ remaining: 82 })
+
+    const result = await balanceOf(alice.id)
+
+    expect(result).toEqual({ balance: 82 })
+    expect(await db.select().from(creditGrants)).toHaveLength(1)
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(1)
+  })
 })

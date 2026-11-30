@@ -8,9 +8,9 @@ export const createCreditGrantRepository = (db: DbExecutor): CreditGrantReposito
     const [row] = await db
       .insert(creditGrants)
       .values({ ...grant, source: 'monthly_free', amount, remaining: amount })
+      .onConflictDoNothing({ target: [creditGrants.userId, creditGrants.grantMonth] })
       .returning({ id: creditGrants.id })
-    if (!row) throw new Error('credit_grants の INSERT が行を返しませんでした')
-    return row
+    return row ?? null
   },
 
   findActive: ({ userId, at }) =>

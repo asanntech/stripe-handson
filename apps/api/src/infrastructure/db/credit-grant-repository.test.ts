@@ -29,7 +29,7 @@ describe('CreditGrantRepository: 月次付与の作成', () => {
 
     expect(await db.select().from(creditGrants)).toEqual([
       expect.objectContaining({
-        id: created.id,
+        id: created?.id,
         userId: alice.id,
         source: 'monthly_free',
         amount: 100,
@@ -170,12 +170,15 @@ describe('CreditGrantRepository: 残量の上書き', () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
     const repository = createCreditGrantRepository(db)
-    const { id } = await repository.createMonthly({
+    const created = await repository.createMonthly({
       userId: alice.id,
       amount: 100,
       grantMonth: '2026-11-01',
       expiresAt: new Date('2026-11-30T15:00:00Z'),
     })
+
+    if (!created) throw new Error('準備: 月次付与が作られませんでした')
+    const { id } = created
 
     await repository.updateRemaining({ grantId: id, remaining: 67 })
 
