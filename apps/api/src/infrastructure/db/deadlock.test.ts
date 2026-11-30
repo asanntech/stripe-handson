@@ -98,4 +98,36 @@ describe('付与行の直接ロックとデッドロック', () => {
       PG_ERROR_CODE.deadlockDetected,
     )
   })
+
+  it('両方が付与を同じ順（id 順）に FOR UPDATE したとき デッドロックせず 後続は先行のコミットを待ってから進む', async () => {
+    const { x, y } = await createTwoGrants()
+    // ロックの順序を統一する: どちらの Tx も id の昇順にロックする
+    const [first, second] = [x, y].sort()
+    if (!first || !second) throw new Error('準備: 付与の id が 2 つそろっていません')
+    const aLockedFirst = createBarrier()
+    const bPid = Promise.withResolvers<number>()
+    const events: string[] = []
+
+    // A: 1 つ目をロック → B が 1 つ目で待ち始めたのを確かめてから 2 つ目をロックしてコミットする
+    const txA = db.transaction(async (tx) => {
+      await lockGrant(tx, first)
+      aLockedFirst.open()
+      await waitUntilWaitingForLock(db, await bPid.promise)
+      await lockGrant(tx, second)
+      events.push('A: commit')
+    })
+    // B: 1 つ目で A のコミットまで待たされる。2 つ目を持ったまま待つことはないので、待ちの輪ができない
+    const txB = (async () => {
+      await aLockedFirst.wait()
+      await db.transaction(async (tx) => {
+        bPid.resolve(await backendPid(tx))
+        await lockGrant(tx, first)
+        await lockGrant(tx, second)
+        events.push('B: locked both')
+      })
+    })()
+    await Promise.all([txA, txB])
+
+    expect(events).toEqual(['A: commit', 'B: locked both'])
+  })
 })
