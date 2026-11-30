@@ -5,6 +5,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
 import { createConversationRepository } from '@/infrastructure/db/conversation-repository'
+import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
+import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
+import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-repository'
 import { createMessageRepository } from '@/infrastructure/db/message-repository'
 import { createModelPriceRepository } from '@/infrastructure/db/model-price-repository'
 import {
@@ -31,7 +34,12 @@ describe('メッセージの送信（sendMessage）', () => {
         messages: createMessageRepository(db),
         modelPrices: createModelPriceRepository(db),
         llm,
-        tx: createTransactionManager(db, (t) => ({ messages: createMessageRepository(t) })),
+        tx: createTransactionManager(db, (t) => ({
+          messages: createMessageRepository(t),
+          creditBalances: createCreditBalanceRepository(t),
+          creditGrants: createCreditGrantRepository(t),
+          creditLedger: createCreditLedgerRepository(t),
+        })),
       },
       input,
     )

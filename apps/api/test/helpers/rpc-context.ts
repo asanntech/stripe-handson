@@ -51,7 +51,12 @@ export const createTestRpcContext = ({
           messages,
           modelPrices,
           llm,
-          tx: createTransactionManager(db, (t) => ({ messages: createMessageRepository(t) })),
+          tx: createTransactionManager(db, (t) => ({
+            messages: createMessageRepository(t),
+            creditBalances: createCreditBalanceRepository(t),
+            creditGrants: createCreditGrantRepository(t),
+            creditLedger: createCreditLedgerRepository(t),
+          })),
         },
         input,
       ),

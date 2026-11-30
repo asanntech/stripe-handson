@@ -1,4 +1,5 @@
 import { calculateCredits } from '@/domain/credit'
+import { ok } from '@/domain/result'
 import type { ConversationRepository } from '@/usecases/ports/conversation-repository'
 import type { LlmClient, LlmError, LlmUsage } from '@/usecases/ports/llm-client'
 import type {
@@ -8,6 +9,7 @@ import type {
 } from '@/usecases/ports/message-repository'
 import type { ModelPriceRepository } from '@/usecases/ports/model-price-repository'
 import type { TransactionManager } from '@/usecases/ports/transaction-manager'
+import { grantMonthlyCredits, type MonthlyGrantRepositories } from './grant-monthly-credits'
 import { runDetached } from './run-detached'
 
 // モデルは単一（クライアントからの選択はスコープ外）。max_tokens は第 4 章で残高から算出する
@@ -40,11 +42,11 @@ type Deps = {
   messages: MessageRepository
   modelPrices: ModelPriceRepository
   llm: LlmClient
-  // 完了の保存（応答・利用記録・送信の状態）を 1 つの Tx で行う
-  tx: TransactionManager<{ messages: MessageRepository }>
+  // 送信前の月次付与と、完了の保存（応答・利用記録・送信の状態）を、それぞれ 1 つの Tx で行う
+  tx: TransactionManager<{ messages: MessageRepository } & MonthlyGrantRepositories>
 }
 
-// 会話の持ち主の確認 → 受付（送信を「生成中」で INSERT）→ LLM のストリーミング（DB Tx の外）→ 完了の保存
+// 会話の持ち主の確認 → 受付（送信を「生成中」で INSERT）→ 月次付与 → LLM のストリーミング（DB Tx の外）→ 完了の保存
 export async function* sendMessage(
   deps: Deps,
   input: SendMessageInput,
@@ -56,7 +58,7 @@ export async function* sendMessage(
 
   const accepted = await deps.messages.createUserMessage(input)
   if (accepted.ok) {
-    yield* runDetached(generateReply(deps, accepted.value.id, input.content))
+    yield* runDetached(generateReply(deps, input.userId, accepted.value.id, input.content))
     return
   }
   // 受付の失敗は重複（同じ client_message_id の送信がすでにある）だけ。
@@ -68,7 +70,7 @@ export async function* sendMessage(
 // 同じ client_message_id の送信がすでにあるとき: 状態に応じて 応答を返す / 再生成する / 生成中として拒否する
 async function* handleDuplicate(
   deps: Deps,
-  input: NewUserMessage,
+  input: SendMessageInput,
 ): AsyncGenerator<SendMessageEvent> {
   const existing = await deps.messages.findByClientMessageId(input)
   if (existing === null) {
@@ -85,7 +87,7 @@ async function* handleDuplicate(
   if (existing.status === 'failed') {
     if (await deps.messages.claimFailedForRetry(existing.id)) {
       // 同じ client_message_id は同じ送信なので、保存済みの本文で再生成する（保存したプロンプトと応答を対応させる）
-      yield* runDetached(generateReply(deps, existing.id, existing.content))
+      yield* runDetached(generateReply(deps, input.userId, existing.id, existing.content))
       return
     }
     // 他の再送が先に「生成中」へ戻した
@@ -95,6 +97,7 @@ async function* handleDuplicate(
 
 async function* generateReply(
   deps: Deps,
+  userId: string,
   userMessageId: string,
   prompt: string,
 ): AsyncGenerator<SendMessageEvent> {
@@ -118,6 +121,11 @@ async function* generateReply(
       yield await fail({ type: 'model_price_not_found', model: MODEL })
       return
     }
+
+    // 送信前に、その月の分を付与する（遅延付与）
+    await deps.tx.run(async (repos) =>
+      ok(await grantMonthlyCredits(repos, { userId, at: new Date() })),
+    )
 
     let response = ''
     let usage: LlmUsage | null = null
