@@ -1,0 +1,1 @@
+ALTER TABLE "credit_balances" ADD CONSTRAINT "credit_balances_within_overdraft_limit" CHECK ("credit_balances"."balance" >= -20);

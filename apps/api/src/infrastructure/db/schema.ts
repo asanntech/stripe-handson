@@ -10,6 +10,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core'
+import { OVERDRAFT_LIMIT } from '@/domain/overdraft'
 
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
@@ -154,13 +155,23 @@ export const creditGrants = pgTable(
 
 // 残高行。ユーザーごとに 1 行で、残高のキャッシュを持つ（正は付与の残量と台帳）。
 // ロックの起点（クレジットを更新する Tx は最初にこの行を FOR UPDATE する）。初回の残高参照・送信のときに作る
-export const creditBalances = pgTable('credit_balances', {
-  userId: uuid()
-    .primaryKey()
-    .references(() => users.id),
-  balance: integer().notNull().default(0),
-  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-})
+export const creditBalances = pgTable(
+  'credit_balances',
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => users.id),
+    balance: integer().notNull().default(0),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // 残高は −超過上限 までしか下げない（アプリの計算を誤ったときの最後の砦。plan.md「課金タイミングと超過ポリシー」）
+    check(
+      'credit_balances_within_overdraft_limit',
+      sql`${t.balance} >= ${sql.raw(String(-OVERDRAFT_LIMIT))}`,
+    ),
+  ],
+)
 
 // 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効（購入・返金などは使う章で足す）
 export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
