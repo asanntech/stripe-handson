@@ -78,6 +78,20 @@
       "when": 1796002797890,
       "tag": "0010_create_credit_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796008120201,
+      "tag": "0011_create_credit_balances",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796009305657,
+      "tag": "0012_create_credit_ledger_entries",
+      "breakpoints": true
     }
   ]
 }

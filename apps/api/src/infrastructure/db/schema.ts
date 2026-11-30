@@ -144,3 +144,31 @@ export const creditGrants = pgTable('credit_grants', {
   expiresAt: timestamp({ withTimezone: true }),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 })
+
+// 残高行。ユーザーごとに 1 行で、残高のキャッシュを持つ（正は付与の残量と台帳）。
+// 第 4 章でロックの起点にする。初回の残高参照・送信のときに作る
+export const creditBalances = pgTable('credit_balances', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id),
+  balance: integer().notNull().default(0),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+})
+
+// 台帳の記録の種類。monthly_grant: 月次の無償付与（消費・失効などは使う章で足す）
+export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', ['monthly_grant'])
+
+// 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）
+export const creditLedgerEntries = pgTable('credit_ledger_entries', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id),
+  type: creditLedgerEntryType().notNull(),
+  // 増減額（付与・購入は正、消費・失効は負）
+  amount: integer().notNull(),
+  creditGrantId: uuid()
+    .notNull()
+    .references(() => creditGrants.id),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+})
