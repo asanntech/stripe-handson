@@ -71,6 +71,13 @@
       "when": 1795517321548,
       "tag": "0009_non_negative_prices_and_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796002797890,
+      "tag": "0010_create_credit_grants",
+      "breakpoints": true
     }
   ]
 }

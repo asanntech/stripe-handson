@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm'
-import { check, integer, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import {
+  check,
+  date,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core'
 
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
@@ -115,3 +125,22 @@ export const usageRecords = pgTable(
     ),
   ],
 )
+
+// 付与の出どころ。monthly_free: 毎月の無償付与（月末失効）/ purchase: プリペイド購入（有償・失効なし。第 5 章）
+export const creditGrantSource = pgEnum('credit_grant_source', ['monthly_free', 'purchase'])
+
+// クレジット付与。残高は付与ごとの残量に分かれていて、消費は失効が早い付与から引く（plan.md「クレジットモデル」）
+export const creditGrants = pgTable('credit_grants', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id),
+  source: creditGrantSource().notNull(),
+  amount: integer().notNull(),
+  remaining: integer().notNull(),
+  // 無償付与の対象月（その月の 1 日）。購入分は null
+  grantMonth: date({ mode: 'string' }),
+  // 失効日時。購入分は失効しないので null
+  expiresAt: timestamp({ withTimezone: true }),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+})
