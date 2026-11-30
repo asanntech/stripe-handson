@@ -26,6 +26,7 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 | 認証 | `X-User-Id` ヘッダーの簡易認証 | スコープ外 |
 | Lint / Format | Biome 単体 | 後述「リント方針」 |
 | エラーハンドリング | 想定内のエラーだけ自前の `Result` 型（`domain/result.ts`）、想定外は例外 | 後述「エラーハンドリング方針」 |
+| 日付の計算 | date-fns ＋ @date-fns/tz | JST の暦月（月次付与・失効）。domain 層で使ってよい唯一の外部ライブラリ |
 | 開発手法 | `/tdd` スキル（AI が実装、ユーザーはサイクル境界でレビュー） | |
 
 ## ドメインとビジネスルール
@@ -219,4 +220,5 @@ DB 関連のバグを機械的に止めることを主目的とする。
 | エラーハンドリング | 想定内のエラーだけ自前 Result 型、想定外は例外 | neverthrow（全層） / 自前 Result 型（全層） / 例外のみ | 当初は neverthrow（全層）を採用したが、チェーン（`andThen` 等）を使わず `isErr` の早期 return だけだったため、学習コストに見合わないとして自前の型に置き換えた（ts-pattern も同様に `switch` へ）。さらに、想定外の DB エラーを Result にしても全呼び出し側が上に渡して 500 にするだけだったため、例外のままにした。例外にすると Drizzle の Tx ロールバックやデッドロックのリトライとも素直に噛み合う |
 | Fake LLM | 自作 `FakeLlmClient`（実 LLM なし） | LangChain の Fake / Vercel AI SDK のテスト用モデル / Claude API アダプター併設 | usage・切断・max_tokens を完全制御でき依存も増えない。費用ゼロで DB 学習に集中 |
 | 用語 | クレジット付与（`credit_grants`） | ロット / バケット | Stripe Billing の Credit Grants と語彙を揃える。無償付与・購入を `source` で区別 |
+| 日付の計算 | date-fns ＋ @date-fns/tz（domain 層で許可） | 標準の Date と固定オフセット（+9 時間）で自前計算 / Temporal API | JST に夏時間はなく自前でも正しく計算できるが、オフセットを足し引きする書き方は検算しないと読めない。「JST の月初」「その 1 か月後」が仕様どおりに読める方を優先した。日割り（付録）など日付の計算が増える見込みもある |
 | 残高の正本 | 自前 DB（お金は Stripe、クレジットは自前 DB） | Stripe Billing Credit Grants + Meters（後払い） | 送信ごとのリアルタイム判定が必要。Stripe 側は非同期集計・請求時相殺で、プリペイドの即時停止と噛み合わない |
