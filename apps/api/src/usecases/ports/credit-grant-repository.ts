@@ -1,3 +1,5 @@
+import type { GrantRemaining } from '@/domain/allocation'
+
 // 月次の無償付与（付与額をそのまま残量にする）
 export type NewMonthlyGrant = {
   userId: string
@@ -9,4 +11,6 @@ export type NewMonthlyGrant = {
 // 想定外の DB エラー（接続断など）は例外のまま投げる（plan.md「エラーハンドリング方針」）
 export interface CreditGrantRepository {
   createMonthly(grant: NewMonthlyGrant): Promise<{ id: string }>
+  // その時点で使える付与（残量があり失効前）を消費順に返す（失効が早い順 → 失効なし、同じなら作成順）
+  findActive(key: { userId: string; at: Date }): Promise<GrantRemaining[]>
 }
