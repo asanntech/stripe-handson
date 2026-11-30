@@ -136,4 +136,26 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
       }),
     ])
   })
+
+  it('完了済みの送信を同じ client_message_id で再送したとき 二重に消費されない', async () => {
+    const alice = await createUserWithConversation()
+    // 18 クレジット消費する応答（1 回目の送信で 100 → 82）
+    const llm = new FakeLlmClient(() => ({ inputTokens: 1_000, outputTokens: 1_000 }))
+    const input = { ...alice, clientMessageId: crypto.randomUUID(), content: 'hi' }
+    await collect(send(llm, input))
+
+    const events = await collect(send(llm, input))
+
+    // 保存済みの応答が返るだけで、消費はされない
+    expect(events.at(-1)).toMatchObject({ type: 'done' })
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: 82 }),
+    ])
+    expect(
+      await db
+        .select()
+        .from(creditLedgerEntries)
+        .where(eq(creditLedgerEntries.type, 'consumption')),
+    ).toHaveLength(1)
+  })
 })
