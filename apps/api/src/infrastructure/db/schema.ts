@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm'
-import { check, integer, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import {
+  check,
+  date,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core'
 
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
@@ -115,3 +125,61 @@ export const usageRecords = pgTable(
     ),
   ],
 )
+
+// 付与の出どころ。monthly_free: 毎月の無償付与（月末失効）/ purchase: プリペイド購入（有償・失効なし。第 5 章）
+export const creditGrantSource = pgEnum('credit_grant_source', ['monthly_free', 'purchase'])
+
+// クレジット付与。残高は付与ごとの残量に分かれていて、消費は失効が早い付与から引く（plan.md「クレジットモデル」）
+export const creditGrants = pgTable(
+  'credit_grants',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    source: creditGrantSource().notNull(),
+    amount: integer().notNull(),
+    remaining: integer().notNull(),
+    // 無償付与の対象月（その月の 1 日）。購入分は null
+    grantMonth: date({ mode: 'string' }),
+    // 失効日時。購入分は失効しないので null
+    expiresAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // 無償付与はユーザーごとに月 1 回だけ（二重付与を止める最後の砦）。購入分は grant_month が null なので対象外
+    unique('credit_grants_user_id_grant_month_unique').on(t.userId, t.grantMonth),
+  ],
+)
+
+// 残高行。ユーザーごとに 1 行で、残高のキャッシュを持つ（正は付与の残量と台帳）。
+// 第 4 章でロックの起点にする。初回の残高参照・送信のときに作る
+export const creditBalances = pgTable('credit_balances', {
+  userId: uuid()
+    .primaryKey()
+    .references(() => users.id),
+  balance: integer().notNull().default(0),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+})
+
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効（購入・返金などは使う章で足す）
+export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
+  'monthly_grant',
+  'consumption',
+  'expiration',
+])
+
+// 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）
+export const creditLedgerEntries = pgTable('credit_ledger_entries', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id),
+  type: creditLedgerEntryType().notNull(),
+  // 増減額（付与・購入は正、消費・失効は負）
+  amount: integer().notNull(),
+  creditGrantId: uuid()
+    .notNull()
+    .references(() => creditGrants.id),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+})

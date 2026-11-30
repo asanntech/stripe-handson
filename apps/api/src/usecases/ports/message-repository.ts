@@ -43,7 +43,7 @@ export interface MessageRepository {
   claimFailedForRetry(userMessageId: string): Promise<boolean>
   // 「生成中」の送信を「失敗」にする（応答を保存できずに生成が終わったとき）
   markFailed(userMessageId: string): Promise<void>
-  // 応答と利用記録を保存し、送信を「完了」にする
+  // 応答と利用記録を保存し、送信を「完了」にする（複数の書き込みなので、呼び出し側の Tx の中で呼ぶ）
   complete(reply: {
     userMessageId: string
     content: string

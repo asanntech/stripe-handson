@@ -26,6 +26,7 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 | 認証 | `X-User-Id` ヘッダーの簡易認証 | スコープ外 |
 | Lint / Format | Biome 単体 | 後述「リント方針」 |
 | エラーハンドリング | 想定内のエラーだけ自前の `Result` 型（`domain/result.ts`）、想定外は例外 | 後述「エラーハンドリング方針」 |
+| 日付の計算 | date-fns ＋ @date-fns/tz | JST の暦月（月次付与・失効）。domain 層で使ってよい唯一の外部ライブラリ |
 | 開発手法 | `/tdd` スキル（AI が実装、ユーザーはサイクル境界でレビュー） | |
 
 ## ドメインとビジネスルール
@@ -47,12 +48,12 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 - 送信前チェック: `残高 > 0` でなければ拒否。
 - 送信時に `残高 + 超過上限` から **max_tokens** を算出し、単独送信では上限を超えないようにする。
 - それでも同時送信の合算で超えた分は、上限まで引き、**不足分を台帳に「切り捨て（write-off）」として記録**。
-- `wallets.balance >= -上限` を **CHECK 制約** で最後の砦として強制。
+- `credit_balances.balance >= -上限` を **CHECK 制約** で最後の砦として強制。
 - 残高がマイナス（未精算）の間は新規送信を拒否。次回の付与・購入時に未精算分から相殺する。
 
 ### 月次付与と失効
 
-- **遅延付与**: その月の初回の送信 / 残高参照時、財布行ロック内で「今月分が未付与なら付与」。
+- **遅延付与**: その月の初回の送信 / 残高参照時、残高行ロック内で「今月分が未付与なら付与」。
   `(user_id, 対象月)` ユニーク制約で二重付与を防ぐ。
 - **失効**: 定期バッチ。部分インデックスで「期限切れかつ残量あり」の付与行を抽出し、分割処理。
 
@@ -66,23 +67,23 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 | `assistant_messages` | LLM の応答（完了時のみ作成） | `UNIQUE (user_message_id)`（送信 1 回に応答 1 つ） |
 | `model_prices` | 単価表（履歴） | `(model, effective_from)` |
 | `usage_records` | 利用履歴（入出力トークン・適用単価・消費クレジット） | `UNIQUE (message_id)`（二重課金防止） |
-| `wallets` | ユーザーごと 1 行。残高キャッシュ・未精算額・version | **ロックの起点**。`CHECK (balance >= -limit)` |
+| `credit_balances` | ユーザーごと 1 行。残高キャッシュ・未精算額・version | **ロックの起点**。`CHECK (balance >= -limit)` |
 | `credit_grants` | クレジット付与（付与額・残量・有効期限・有償/無償・`source`: `monthly_free` / `purchase`） | 消費順 index、失効対象の部分 index、`UNIQUE (purchase_id)`、`UNIQUE (user_id, grant_month)` |
-| `ledger_entries` | 追記のみの台帳（付与・購入・消費・失効・返金・切り捨て・相殺） | |
+| `credit_ledger_entries` | 追記のみの台帳（付与・購入・消費・失効・返金・切り捨て・相殺） | |
 | `purchases` | 購入（未決済 → 支払済み → 返金…） | `UNIQUE (user_id, idempotency_key)`、`UNIQUE (checkout_session_id)` |
 | `stripe_events` | Webhook 受信箱 | `UNIQUE (event_id)`、未処理取得用の部分 index |
 | `outbox` | 外部 API 呼び出し依頼（返金など） | 未処理取得用の部分 index |
 
-不変条件: **`wallets.balance` = 有効な付与の残量合計 − 未精算額 = 台帳合計**（第 10 章で検証）。
+不変条件: **`credit_balances.balance` = 有効な付与の残量合計 − 未精算額 = 台帳合計**（第 10 章で検証）。
 
 ## 主要フロー
 
 ### 消費（チャット送信）
 
 1. `client_message_id` で受付（重複なら：生成済み → 既存応答を返す / 生成中 → 409）。
-2. Tx: 財布行 `FOR UPDATE` → 遅延付与 → 残高チェック → max_tokens 算出。
+2. Tx: 残高行 `FOR UPDATE` → 遅延付与 → 残高チェック → max_tokens 算出。
 3. Fake LLM でストリーミング（**Tx の外**）。
-4. Tx: 財布行 `FOR UPDATE` → 付与行を消費順に引き当て（ドメイン層で計算）→ 台帳・利用履歴を記録（`UNIQUE (message_id)`）。
+4. Tx: 残高行 `FOR UPDATE` → 付与行を消費順に引き当て（ドメイン層で計算）→ 台帳・利用履歴を記録（`UNIQUE (message_id)`）。
 
 ### 購入
 
@@ -98,14 +99,14 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 
 ### 返金
 
-- **アプリ発**: 未使用分のみ。財布行・付与行をロックして残量を減らし、同一 Tx で `outbox` に返金依頼 →
+- **アプリ発**: 未使用分のみ。残高行・付与行をロックして残量を減らし、同一 Tx で `outbox` に返金依頼 →
   ワーカーが冪等キー付きで Stripe Refund API を呼ぶ。
 - **ダッシュボード発**: `charge.refunded` を受けて残量を減らし、足りない分は未精算として扱う。
 
 ## アーキテクチャ方針（クリーンアーキテクチャ）
 
 - **ユースケースがトランザクション境界を持つ**: `TransactionManager` ポート（`tx.run(async (repos) => ...)`）。
-- **ロックはリポジトリのメソッド名で明示**: 例 `walletRepository.findByUserIdForUpdate()`。
+- **ロックはリポジトリのメソッド名で明示**: 例 `creditBalanceRepository.findByUserIdForUpdate()`。
 - 付与行への引き当て計算・超過判定などの業務ルールは **ドメイン層**。
 - DB 制約は最後の砦として併用し、制約違反はリポジトリでドメインエラーに変換する。
 - Stripe / LLM はポート（`PaymentGateway` / `LlmClient`）。**外部 API 呼び出しを DB Tx の中で行わない**。
@@ -173,7 +174,7 @@ DB 関連のバグを機械的に止めることを主目的とする。
 | 1 | チャット基礎 | ストリーミング、`client_message_id` ユニーク制約による二重送信防止 |
 | 2 | 単価と換算 | 単価表の履歴管理、利用履歴 |
 | 3 | 残高（素朴版） | クレジット付与・台帳、月次遅延付与（ユニーク制約）、read-modify-write による **Lost Update 再現** |
-| 4 | ロック | 付与行の直接ロックで **デッドロック再現** → ロック順序統一 → 財布行起点の悲観ロック vs 楽観ロック（version）比較 → TOCTOU / CHECK / max_tokens / 切り捨て。分離レベルは必要箇所で触れる |
+| 4 | ロック | 付与行の直接ロックで **デッドロック再現** → ロック順序統一 → 残高行起点の悲観ロック vs 楽観ロック（version）比較 → TOCTOU / CHECK / max_tokens / 切り捨て。分離レベルは必要箇所で触れる |
 | 5 | 購入 | 自社 API の Idempotency-Key、Stripe 側の冪等キー、Checkout 作成タイムアウト時の不整合 |
 | 6 | Webhook 受信箱 | `SKIP LOCKED` ワーカー、リトライ・隔離、クレジット付与の一意性、未精算相殺 |
 | 7 | 返金 | Outbox パターン、Refund API の冪等性、ダッシュボード発返金 |
@@ -205,7 +206,7 @@ DB 関連のバグを機械的に止めることを主目的とする。
 | 仮押さえ | なし（超過を上限付きで許容） | 段階的に両方 / 最初から hold | AI SaaS で一般的な設計を採用 |
 | 超過時 | max_tokens 制限 ＋ 切り捨て記録 | 制限なし ＋ 切り捨て / 上限無視 | 単独送信の超過を防ぎ、DB 制約も維持できる |
 | 残高の所有 | 個人（月次無償付与 ＋ プリペイド） | 組織共有 ＋ メンバー上限 | 実務経験に一致。付与行をまたぐ複数行ロックでデッドロック題材も確保 |
-| ロック起点 | 財布行（wallets） | 付与行の直接ロック / Advisory Lock | 付与行に残高が分散すると合計への CHECK が効かないため。直接ロック版は第 4 章の実験で扱う |
+| ロック起点 | 残高行（credit_balances） | 付与行の直接ロック / Advisory Lock | 付与行に残高が分散すると合計への CHECK が効かないため。直接ロック版は第 4 章の実験で扱う |
 | Webhook | 受信箱 ＋ 非同期ワーカー | 同期処理 / 段階移行 | `SKIP LOCKED`・リトライ・部分インデックスまで学べる |
 | 購入記録 | 先に自前の購入行を作成 | Webhook 受信後に作成 | 自社 API と Stripe API 双方の冪等キーを学べる |
 | 送信の冪等性 | `client_message_id` ＋ 課金 1 回 | ストリーム再開まで / 後付け | DB 学習に集中 |
@@ -218,5 +219,7 @@ DB 関連のバグを機械的に止めることを主目的とする。
 | Lint / Format | Biome 単体 | Oxlint（type-aware）＋ oxfmt / Oxlint ＋ Biome 整形 / ESLint ＋ Prettier | 1 ツール・1 設定のシンプルさを優先。floating promise の検出漏れはテストで補う |
 | エラーハンドリング | 想定内のエラーだけ自前 Result 型、想定外は例外 | neverthrow（全層） / 自前 Result 型（全層） / 例外のみ | 当初は neverthrow（全層）を採用したが、チェーン（`andThen` 等）を使わず `isErr` の早期 return だけだったため、学習コストに見合わないとして自前の型に置き換えた（ts-pattern も同様に `switch` へ）。さらに、想定外の DB エラーを Result にしても全呼び出し側が上に渡して 500 にするだけだったため、例外のままにした。例外にすると Drizzle の Tx ロールバックやデッドロックのリトライとも素直に噛み合う |
 | Fake LLM | 自作 `FakeLlmClient`（実 LLM なし） | LangChain の Fake / Vercel AI SDK のテスト用モデル / Claude API アダプター併設 | usage・切断・max_tokens を完全制御でき依存も増えない。費用ゼロで DB 学習に集中 |
+| クレジット関連のテーブル名 | `credit_` で始める（`credit_grants`・`credit_balances`・`credit_ledger_entries`） | `wallets` / `credit_accounts` / `ledger_entries` | 単位はお金ではなくクレジット。`wallets`（財布）は初見でお金の残高と誤解されやすく、`credit_accounts` はユーザーアカウントと紛らわしい。`ledger_entries` だけでは何の台帳かわからない。接頭辞をそろえると、クレジットに関わるテーブルだとすぐわかる |
 | 用語 | クレジット付与（`credit_grants`） | ロット / バケット | Stripe Billing の Credit Grants と語彙を揃える。無償付与・購入を `source` で区別 |
+| 日付の計算 | date-fns ＋ @date-fns/tz（domain 層で許可） | 標準の Date と固定オフセット（+9 時間）で自前計算 / Temporal API | JST に夏時間はなく自前でも正しく計算できるが、オフセットを足し引きする書き方は検算しないと読めない。「JST の月初」「その 1 か月後」が仕様どおりに読める方を優先した。日割り（付録）など日付の計算が増える見込みもある |
 | 残高の正本 | 自前 DB（お金は Stripe、クレジットは自前 DB） | Stripe Billing Credit Grants + Meters（後払い） | 送信ごとのリアルタイム判定が必要。Stripe 側は非同期集計・請求時相殺で、プリペイドの即時停止と噛み合わない |

@@ -71,6 +71,48 @@
       "when": 1795517321548,
       "tag": "0009_non_negative_prices_and_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796002797890,
+      "tag": "0010_create_credit_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796008120201,
+      "tag": "0011_create_credit_balances",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796009305657,
+      "tag": "0012_create_credit_ledger_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796017101714,
+      "tag": "0013_add_consumption_to_credit_ledger_entry_type",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796019060378,
+      "tag": "0014_add_unique_monthly_grant",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796019305087,
+      "tag": "0015_add_expiration_to_credit_ledger_entry_type",
+      "breakpoints": true
     }
   ]
 }

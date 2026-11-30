@@ -3,6 +3,9 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
 import { createConversationRepository } from '@/infrastructure/db/conversation-repository'
+import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
+import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
+import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-repository'
 import { createMessageRepository } from '@/infrastructure/db/message-repository'
 import { createModelPriceRepository } from '@/infrastructure/db/model-price-repository'
 import {
@@ -13,6 +16,7 @@ import {
   userMessages,
   users,
 } from '@/infrastructure/db/schema'
+import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { FakeLlmClient } from '@/infrastructure/llm/fake-llm-client'
 import type { LlmClient } from '@/usecases/ports/llm-client'
 import { MODEL, type SendMessageEvent, type SendMessageInput, sendMessage } from './send-message'
@@ -28,6 +32,12 @@ describe('メッセージ送信の利用履歴（sendMessage）', () => {
         messages: createMessageRepository(db),
         modelPrices: createModelPriceRepository(db),
         llm,
+        tx: createTransactionManager(db, (t) => ({
+          messages: createMessageRepository(t),
+          creditBalances: createCreditBalanceRepository(t),
+          creditGrants: createCreditGrantRepository(t),
+          creditLedger: createCreditLedgerRepository(t),
+        })),
       },
       input,
     )

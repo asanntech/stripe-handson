@@ -1,4 +1,5 @@
 import { calculateCredits } from '@/domain/credit'
+import { ok } from '@/domain/result'
 import type { ConversationRepository } from '@/usecases/ports/conversation-repository'
 import type { LlmClient, LlmError, LlmUsage } from '@/usecases/ports/llm-client'
 import type {
@@ -7,6 +8,9 @@ import type {
   NewUserMessage,
 } from '@/usecases/ports/message-repository'
 import type { ModelPriceRepository } from '@/usecases/ports/model-price-repository'
+import type { TransactionManager } from '@/usecases/ports/transaction-manager'
+import { type ConsumptionRepositories, consumeCredits } from './consume-credits'
+import { grantMonthlyCredits, type MonthlyGrantRepositories } from './grant-monthly-credits'
 import { runDetached } from './run-detached'
 
 // モデルは単一（クライアントからの選択はスコープ外）。max_tokens は第 4 章で残高から算出する
@@ -16,6 +20,7 @@ const MAX_TOKENS = 1024
 // conversation_not_found: 会話が存在しないか、他人の会話（存在を知らせないため区別しない）
 // llm_unavailable: LLM のストリームが途中で切れ、応答も usage も得られなかった
 // message_in_progress: 同じ client_message_id の送信が生成中で、返せる応答がない
+// insufficient_credits: 残高が 0 以下で送信できない（LLM は呼ばない）
 // duplicate_reply: 応答の二重保存を DB 制約が止めた（再送の排他をすり抜けたバグなので 500 にする）
 // model_price_not_found: モデルの単価が登録されていない（設定の不備なので 500 にする）
 // 想定外の DB エラー（接続断など）はここに含めず、例外のまま投げる（最上位で 500 になる）
@@ -25,6 +30,7 @@ export type SendMessageError =
   | { type: 'conversation_not_found' }
   | { type: 'llm_unavailable'; cause: LlmError }
   | { type: 'message_in_progress' }
+  | { type: 'insufficient_credits' }
 
 // delta を 0 回以上流したあと、done か error のどちらか 1 つで終わる（エラーは throw せず値で返す）
 export type SendMessageEvent =
@@ -39,9 +45,13 @@ type Deps = {
   messages: MessageRepository
   modelPrices: ModelPriceRepository
   llm: LlmClient
+  // 送信前の月次付与と、完了の保存（応答・利用記録・送信の状態・消費）を、それぞれ 1 つの Tx で行う
+  tx: TransactionManager<
+    { messages: MessageRepository } & MonthlyGrantRepositories & ConsumptionRepositories
+  >
 }
 
-// 会話の持ち主の確認 → 受付（送信を「生成中」で INSERT）→ LLM のストリーミング（DB Tx の外）→ 完了の保存
+// 会話の持ち主の確認 → 受付（送信を「生成中」で INSERT）→ 月次付与 → LLM のストリーミング（DB Tx の外）→ 完了の保存
 export async function* sendMessage(
   deps: Deps,
   input: SendMessageInput,
@@ -53,7 +63,7 @@ export async function* sendMessage(
 
   const accepted = await deps.messages.createUserMessage(input)
   if (accepted.ok) {
-    yield* runDetached(generateReply(deps, accepted.value.id, input.content))
+    yield* runDetached(generateReply(deps, input.userId, accepted.value.id, input.content))
     return
   }
   // 受付の失敗は重複（同じ client_message_id の送信がすでにある）だけ。
@@ -65,7 +75,7 @@ export async function* sendMessage(
 // 同じ client_message_id の送信がすでにあるとき: 状態に応じて 応答を返す / 再生成する / 生成中として拒否する
 async function* handleDuplicate(
   deps: Deps,
-  input: NewUserMessage,
+  input: SendMessageInput,
 ): AsyncGenerator<SendMessageEvent> {
   const existing = await deps.messages.findByClientMessageId(input)
   if (existing === null) {
@@ -82,7 +92,7 @@ async function* handleDuplicate(
   if (existing.status === 'failed') {
     if (await deps.messages.claimFailedForRetry(existing.id)) {
       // 同じ client_message_id は同じ送信なので、保存済みの本文で再生成する（保存したプロンプトと応答を対応させる）
-      yield* runDetached(generateReply(deps, existing.id, existing.content))
+      yield* runDetached(generateReply(deps, input.userId, existing.id, existing.content))
       return
     }
     // 他の再送が先に「生成中」へ戻した
@@ -92,6 +102,7 @@ async function* handleDuplicate(
 
 async function* generateReply(
   deps: Deps,
+  userId: string,
   userMessageId: string,
   prompt: string,
 ): AsyncGenerator<SendMessageEvent> {
@@ -116,6 +127,16 @@ async function* generateReply(
       return
     }
 
+    // 送信前に、その月の分を付与してから残高を確かめる（遅延付与 → 残高チェック）
+    const granted = await deps.tx.run(async (repos) =>
+      ok(await grantMonthlyCredits(repos, { userId, at: new Date() })),
+    )
+    // 素朴版: ロックなしで確かめるので、同時に送信すると両方が通りうる（TOCTOU。第 4 章で直す）
+    if (granted.ok && granted.value.balance <= 0) {
+      yield await fail({ type: 'insufficient_credits' })
+      return
+    }
+
     let response = ''
     let usage: LlmUsage | null = null
     for await (const event of deps.llm.stream({ model: MODEL, prompt, maxTokens: MAX_TOKENS })) {
@@ -134,14 +155,25 @@ async function* generateReply(
     // LlmClient は error で終わらなければ必ず done で終わる（usage がないのは実装のバグ）
     if (usage === null) throw new Error('LLM のストリームが done を返さずに終わりました')
 
-    const saved = await deps.messages.complete({
-      userMessageId,
-      content: response,
-      usage: {
-        modelPriceId: price.id,
-        ...usage,
-        credits: calculateCredits(usage, price),
-      },
+    const usageRecord = {
+      modelPriceId: price.id,
+      ...usage,
+      credits: calculateCredits(usage, price),
+    }
+    // 応答・利用記録の保存と消費を同じ Tx で行う（どちらかだけが残らないように）
+    const saved = await deps.tx.run(async ({ messages, ...creditRepositories }) => {
+      const completed = await messages.complete({
+        userMessageId,
+        content: response,
+        usage: usageRecord,
+      })
+      if (!completed.ok) return completed
+      await consumeCredits(creditRepositories, {
+        userId,
+        credits: usageRecord.credits,
+        at: new Date(),
+      })
+      return completed
     })
     if (!saved.ok) {
       yield await fail(saved.error)

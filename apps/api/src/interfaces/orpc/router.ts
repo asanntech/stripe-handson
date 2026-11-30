@@ -16,6 +16,11 @@ export const router = orpc.router({
       context.createConversation({ userId: context.userId }),
     ),
   },
+  balance: {
+    get: authedOrpc.balance.get.handler(({ context }) =>
+      context.getBalance({ userId: context.userId }),
+    ),
+  },
   messages: {
     send: authedOrpc.messages.send.handler(async function* ({ input, context, errors }) {
       const events = context.sendMessage({ ...input, userId: context.userId })
@@ -34,6 +39,8 @@ export const router = orpc.router({
             throw errors.MESSAGE_IN_PROGRESS()
           case 'llm_unavailable':
             throw errors.LLM_UNAVAILABLE({ cause: error })
+          case 'insufficient_credits':
+            throw errors.INSUFFICIENT_CREDITS()
           case 'duplicate_reply':
           case 'model_price_not_found':
             throw new ORPCError('INTERNAL_SERVER_ERROR', { cause: error })

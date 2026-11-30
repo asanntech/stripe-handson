@@ -18,6 +18,10 @@ export const contract = {
   conversations: {
     create: oc.output(z.object({ conversationId: z.uuid() })),
   },
+  balance: {
+    // 残高（クレジット）。その月の分が未付与なら、付与してから返す
+    get: oc.output(z.object({ balance: z.number().int() })),
+  },
   messages: {
     // 応答はイベントイテレータでストリームする（delta を 0 回以上 → 最後に done）
     send: oc
@@ -28,6 +32,7 @@ export const contract = {
           status: 409,
           message: 'A message with the same clientMessageId is still being generated',
         },
+        INSUFFICIENT_CREDITS: { status: 402, message: 'Not enough credits to send a message' },
       })
       .input(
         z.object({

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { Result } from '@/domain/result'
 import type { authenticate } from '@/usecases/authenticate'
 import type { createConversation } from '@/usecases/create-conversation'
+import type { getBalance } from '@/usecases/get-balance'
 import type { sendMessage } from '@/usecases/send-message'
 
 // oRPC のセットアップ: contract を実装する procedure ビルダー（orpc / 認証済みの authedOrpc）と、
@@ -13,6 +14,7 @@ export type RpcContext = {
   checkDatabase: () => Promise<Result<void, { type: 'database_unavailable'; cause: unknown }>>
   authenticate: Bound<typeof authenticate>
   createConversation: Bound<typeof createConversation>
+  getBalance: Bound<typeof getBalance>
   sendMessage: Bound<typeof sendMessage>
 }
 

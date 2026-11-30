@@ -6,8 +6,17 @@ import { truncateAllTables } from '@test/helpers/database'
 import { createTestRpcContext } from '@test/helpers/rpc-context'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireEnv } from '@/config'
+import { monthlyGrantPeriod } from '@/domain/monthly-grant'
 import { createDb } from '@/infrastructure/db/client'
-import { conversations, modelPrices, models, userMessages, users } from '@/infrastructure/db/schema'
+import {
+  conversations,
+  creditBalances,
+  creditGrants,
+  modelPrices,
+  models,
+  userMessages,
+  users,
+} from '@/infrastructure/db/schema'
 import { FakeLlmClient } from '@/infrastructure/llm/fake-llm-client'
 import { createHonoApp } from '@/interfaces/hono/app'
 import type { LlmClient } from '@/usecases/ports/llm-client'
@@ -168,6 +177,33 @@ describe('メッセージ API', () => {
 
     expect(error).toMatchObject({ code: 'MESSAGE_IN_PROGRESS', status: 409 })
     // 409 はクライアント起因なのでサーバー側のログに出さない
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it('残高不足のとき 402 を返し サーバー側のログには出さない', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const alice = await createUserWithConversation()
+    // 今月分の付与を使い切った状態
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 0,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 0 })
+    const client = createClient(alice.userId)
+
+    const { error } = await readAll(
+      await client.messages.send({
+        conversationId: alice.conversationId,
+        clientMessageId: crypto.randomUUID(),
+        content: 'こんにちは',
+      }),
+    )
+
+    expect(error).toMatchObject({ code: 'INSUFFICIENT_CREDITS', status: 402 })
+    // 402 はクライアント起因なのでサーバー側のログに出さない
     expect(consoleError).not.toHaveBeenCalled()
   })
 

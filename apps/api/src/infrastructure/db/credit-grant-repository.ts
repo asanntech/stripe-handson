@@ -1,0 +1,50 @@
+import { and, asc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
+import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
+import type { DbExecutor } from './client'
+import { creditGrants } from './schema'
+
+export const createCreditGrantRepository = (db: DbExecutor): CreditGrantRepository => ({
+  createMonthly: async ({ amount, ...grant }) => {
+    const [row] = await db
+      .insert(creditGrants)
+      .values({ ...grant, source: 'monthly_free', amount, remaining: amount })
+      .onConflictDoNothing({ target: [creditGrants.userId, creditGrants.grantMonth] })
+      .returning({ id: creditGrants.id })
+    return row ?? null
+  },
+
+  findActive: ({ userId, at }) =>
+    db
+      .select({ grantId: creditGrants.id, remaining: creditGrants.remaining })
+      .from(creditGrants)
+      .where(
+        and(
+          eq(creditGrants.userId, userId),
+          gt(creditGrants.remaining, 0),
+          // 失効バッチの実行有無に関わらず、失効日時を過ぎた付与は使わない（plan.md「クレジットモデル」）
+          or(isNull(creditGrants.expiresAt), gt(creditGrants.expiresAt, at)),
+        ),
+      )
+      // 消費順: 失効が早いもの（無償）→ 失効なし（購入分）、同じなら古い順。id は同時刻の並びを決めるため
+      .orderBy(
+        sql`${creditGrants.expiresAt} ASC NULLS LAST`,
+        asc(creditGrants.createdAt),
+        asc(creditGrants.id),
+      ),
+
+  findExpired: ({ userId, at }) =>
+    db
+      .select({ grantId: creditGrants.id, remaining: creditGrants.remaining })
+      .from(creditGrants)
+      .where(
+        and(
+          eq(creditGrants.userId, userId),
+          gt(creditGrants.remaining, 0),
+          lte(creditGrants.expiresAt, at),
+        ),
+      ),
+
+  updateRemaining: async ({ grantId, remaining }) => {
+    await db.update(creditGrants).set({ remaining }).where(eq(creditGrants.id, grantId))
+  },
+})

@@ -1,0 +1,1 @@
+ALTER TABLE "credit_grants" ADD CONSTRAINT "credit_grants_user_id_grant_month_unique" UNIQUE("user_id","grant_month");

@@ -59,23 +59,21 @@ export const createMessageRepository = (db: DbExecutor): MessageRepository => ({
       .where(and(eq(userMessages.id, userMessageId), eq(userMessages.status, 'generating')))
   },
 
-  // 応答・利用記録の INSERT と送信の状態更新は同じ Tx で行う（一部だけ反映されないように）
+  // 応答・利用記録の INSERT と送信の状態更新を順に行う。一部だけ反映されないよう、
+  // Tx の境界はユースケースが持つ（TransactionManager の中で、Tx に紐づけたリポジトリから呼ぶ）
   complete: async ({ userMessageId, content, usage }) => {
-    const row = await db.transaction(async (tx) => {
-      const [inserted] = await tx
-        .insert(assistantMessages)
-        .values({ userMessageId, content })
-        .onConflictDoNothing({ target: assistantMessages.userMessageId })
-        .returning({ id: assistantMessages.id })
-      // 衝突したら何も書いていないので、そのまま抜けてよい（送信の状態も変えない）
-      if (!inserted) return null
-      await tx.insert(usageRecords).values({ userMessageId, ...usage })
-      await tx
-        .update(userMessages)
-        .set({ status: 'completed' })
-        .where(eq(userMessages.id, userMessageId))
-      return inserted
-    })
-    return row ? ok(row) : err({ type: 'duplicate_reply' })
+    const [inserted] = await db
+      .insert(assistantMessages)
+      .values({ userMessageId, content })
+      .onConflictDoNothing({ target: assistantMessages.userMessageId })
+      .returning({ id: assistantMessages.id })
+    // 衝突したら何も書いていないので、そのまま抜けてよい（送信の状態も変えない）
+    if (!inserted) return err({ type: 'duplicate_reply' })
+    await db.insert(usageRecords).values({ userMessageId, ...usage })
+    await db
+      .update(userMessages)
+      .set({ status: 'completed' })
+      .where(eq(userMessages.id, userMessageId))
+    return ok(inserted)
   },
 })
