@@ -1,5 +1,5 @@
 import { truncateAllTables } from '@test/helpers/database'
-import { asc } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -252,5 +252,35 @@ describe('クレジットの消費（consumeCredits）', () => {
         at: new Date('2026-12-01T00:00:00Z'),
       }),
     ).toEqual({ balance: 80 })
+  })
+
+  it('未精算を相殺した月の付与を使い切って月をまたいだとき 前月の未精算は再び引かれず 新しい月は 100 から始まる', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 11 月までに 16 を未精算にした状態
+    await db.insert(creditBalances).values({ userId: alice.id, balance: -16 })
+
+    // 12 月の初回アクセスで付与（100 から未精算 16 を相殺して残量 84・残高 84）し、84 を使い切る
+    await grantMonthlyCredits(repositories, {
+      userId: alice.id,
+      at: new Date('2026-12-01T00:00:00Z'),
+    })
+    await consumeCredits(repositories, {
+      userId: alice.id,
+      credits: 84,
+      at: new Date('2026-12-15T00:00:00Z'),
+    })
+
+    // 1 月の初回アクセス: 12 月分の残量は 0 なので失効はなく、1 月分の 100 から始まる
+    // （相殺しないと 12 月分の残量に 16 が残り、その失効で再び −16 から始まる）
+    expect(
+      await grantMonthlyCredits(repositories, {
+        userId: alice.id,
+        at: new Date('2027-01-01T00:00:00Z'),
+      }),
+    ).toEqual({ balance: 100 })
+    expect(
+      await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.type, 'expiration')),
+    ).toEqual([])
   })
 })
