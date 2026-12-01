@@ -111,4 +111,25 @@ describe('クレジットの購入（purchaseCredits）', () => {
     ])
     expect(gateway.createdCount).toBe(1)
   })
+
+  it('Checkout 作成がタイムアウトしたとき checkout_unavailable を返し、購入は未決済・セッション未保存のまま残る', async () => {
+    const userId = await createUser('alice')
+    // Stripe 側ではセッションを作ったが、応答が届かない
+    const gateway = new FakePaymentGateway(() => ({ timeoutAfterCreate: true }))
+
+    const result = await purchase(gateway, {
+      userId,
+      idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+      packId: 'small',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      error: { type: 'checkout_unavailable', cause: expect.anything() },
+    })
+    // 購入は消さずに残す（同じ冪等キーの再送で、同じ purchase.id を Stripe の冪等キーにして呼び直せるように）
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({ status: 'pending', checkoutSessionId: null, checkoutUrl: null }),
+    ])
+  })
 })
