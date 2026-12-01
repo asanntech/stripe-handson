@@ -113,6 +113,48 @@
       "when": 1796019305087,
       "tag": "0015_add_expiration_to_credit_ledger_entry_type",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796029366542,
+      "tag": "0016_add_overdraft_limit_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796084272076,
+      "tag": "0017_add_overdraft_to_credit_ledger_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796085262804,
+      "tag": "0018_add_write_off_to_credit_ledger_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796090215703,
+      "tag": "0019_add_remaining_within_amount_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796090345467,
+      "tag": "0020_add_monthly_free_period_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796091623087,
+      "tag": "0021_add_settlement_to_credit_ledger_entries",
+      "breakpoints": true
     }
   ]
 }

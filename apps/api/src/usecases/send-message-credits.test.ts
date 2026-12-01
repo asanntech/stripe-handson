@@ -1,5 +1,6 @@
 import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
+import { waitUntilAnyWaitingForLock } from '@test/helpers/lock'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
@@ -174,7 +175,7 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
     ).toHaveLength(1)
   })
 
-  it('バリアで A→B の順に固定して 2 つの送信の消費を同時に行ったとき 残高・付与の残量は B の消費しか反映されない（Lost Update の再現）が 台帳には両方の消費が残る', async () => {
+  it('バリアで 2 つの送信の消費を A→B の順に固定したとき B は残高行で A のコミットまで待たされ 残高・付与の残量は両方の消費を反映する', async () => {
     const alice = await createUserWithConversation()
     // 今月分の付与（100）と残高を用意しておく（送信前の月次付与では何も起きない）
     const [grant] = await db
@@ -189,15 +190,20 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
       .returning()
     if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
     await db.insert(creditBalances).values({ userId: alice.userId, balance: 100 })
+    const aRead = createBarrier()
     // A は 18 クレジット（1,000 × 3,000 / 1M + 1,000 × 15,000 / 1M）
     const llmA = new FakeLlmClient(() => ({ inputTokens: 1_000, outputTokens: 1_000 }))
-    // B は 15 クレジット（2,000 × 3,000 / 1M + 600 × 15,000 / 1M）
-    const llmB = new FakeLlmClient(() => ({ inputTokens: 2_000, outputTokens: 600 }))
-    const aRead = createBarrier()
-    const bRead = createBarrier()
-    const aCommitted = createBarrier()
+    // B は 15 クレジット（2,000 × 3,000 / 1M + 600 × 15,000 / 1M）。
+    // A が消費の Tx で付与を読み終えるまで応答を返さない（B の消費の Tx が A より後に始まるように）
+    const fakeB = new FakeLlmClient(() => ({ inputTokens: 2_000, outputTokens: 600 }))
+    const llmB: LlmClient = {
+      async *stream(request) {
+        await aRead.wait()
+        yield* fakeB.stream(request)
+      },
+    }
 
-    // A: 消費の Tx で付与を読んだあと、B も読み終えるのを待ってから、計算した値で上書きしてコミットする
+    // A: 消費の Tx で付与を読んだあと、B が残高行のロック待ちに入るのを確かめてから、引いてコミットする
     const sendA = collect(
       send(
         llmA,
@@ -208,43 +214,26 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
             findActive: async (key) => {
               const grants = await repository.findActive(key)
               aRead.open()
-              await bRead.wait()
-              return grants
-            },
-          }),
-        },
-      ),
-    ).finally(() => aCommitted.open())
-    // B: A が読んだあとに付与を読み、A のコミットを待ってから、古い読み取りから計算した値で上書きする
-    const sendB = collect(
-      send(
-        llmB,
-        { ...alice, clientMessageId: crypto.randomUUID(), content: 'B' },
-        {
-          creditGrants: (repository) => ({
-            ...repository,
-            findActive: async (key) => {
-              await aRead.wait()
-              const grants = await repository.findActive(key)
-              bRead.open()
-              await aCommitted.wait()
+              await waitUntilAnyWaitingForLock(db)
               return grants
             },
           }),
         },
       ),
     )
+    // B: A のコミットを待ってから残高行を読むので、A の消費後の値から引く
+    const sendB = collect(
+      send(llmB, { ...alice, clientMessageId: crypto.randomUUID(), content: 'B' }),
+    )
     await Promise.all([sendA, sendB])
 
-    // 本来は 100 − 18 − 15 = 67。B が A の消費を知らないまま 100 − 15 で上書きし、A の消費が失われる。
-    // 第 4 章でロックを入れたら、期待値を 67 に直す
+    // 100 − 18 − 15 = 67（第 3 章の素朴版では、B が A の消費を知らずに 100 − 15 = 85 で上書きしていた）
     expect(await db.select().from(creditBalances)).toEqual([
-      expect.objectContaining({ userId: alice.userId, balance: 85 }),
+      expect.objectContaining({ userId: alice.userId, balance: 67 }),
     ])
     expect(await db.select().from(creditGrants)).toEqual([
-      expect.objectContaining({ id: grant.id, remaining: 85 }),
+      expect.objectContaining({ id: grant.id, remaining: 67 }),
     ])
-    // 台帳は追記なので、両方の消費が残る（台帳の合計 100 − 33 = 67 と残高 85 が食い違う）
     expect(
       await db
         .select()
@@ -256,6 +245,145 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
         expect.objectContaining({ amount: -15, creditGrantId: grant.id }),
       ]),
     )
+  })
+
+  it('バリアで 消費の Tx（A）が残高行をロック中に 別の送信（B）の残高チェックが走ったとき チェックは A のコミットを待ち 消費後の残高 0 で拒否されて LLM は呼ばれない', async () => {
+    const alice = await createUserWithConversation()
+    // 今月分の付与の残りが 18。A の消費（18）で、ちょうど 0 になる
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 18,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 18 })
+    const aRead = createBarrier()
+    // A は 18 クレジット（1,000 × 3,000 / 1M + 1,000 × 15,000 / 1M）
+    const llmA = new FakeLlmClient(() => ({ inputTokens: 1_000, outputTokens: 1_000 }))
+    let llmBCalled = false
+    const fakeB = new FakeLlmClient(() => ({ inputTokens: 1, outputTokens: 1 }))
+    const llmB: LlmClient = {
+      stream(request) {
+        llmBCalled = true
+        return fakeB.stream(request)
+      },
+    }
+
+    // A: 消費の Tx で付与を読んだあと、B が残高行のロック待ちに入るのを確かめてからコミットする
+    const sendA = collect(
+      send(
+        llmA,
+        { ...alice, clientMessageId: crypto.randomUUID(), content: 'A' },
+        {
+          creditGrants: (repository) => ({
+            ...repository,
+            findActive: async (key) => {
+              const grants = await repository.findActive(key)
+              aRead.open()
+              await waitUntilAnyWaitingForLock(db)
+              return grants
+            },
+          }),
+        },
+      ),
+    )
+    // B: A が消費の Tx に入ってから送信する。送信前チェックの残高は、残高行のロックを取ってから読む
+    const sendB = (async () => {
+      await aRead.wait()
+      return collect(send(llmB, { ...alice, clientMessageId: crypto.randomUUID(), content: 'B' }))
+    })()
+    const [eventsA, eventsB] = await Promise.all([sendA, sendB])
+
+    // ロックなしで読むと、B は A のコミット前の残高 18 を見て送信を通してしまう（TOCTOU）
+    expect(eventsA.at(-1)).toMatchObject({ type: 'done' })
+    expect(eventsB).toEqual([{ type: 'error', error: { type: 'insufficient_credits' } }])
+    expect(llmBCalled).toBe(false)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: 0 }),
+    ])
+  })
+
+  it('残高が少なく出力単価が高いとき 「残高 ＋ 超過上限」で払える分の max_tokens が LLM に渡され 長い応答は打ち切られて残高は −上限 で止まる（切り捨てなし）', async () => {
+    const alice = await createUserWithConversation()
+    // 単価の改定で出力単価が上がった（1024 トークンの出力で 31 クレジット）
+    const [model] = await db.select().from(models)
+    if (!model) throw new Error('準備: models の行がありません')
+    await db.insert(modelPrices).values({
+      modelId: model.id,
+      inputPerMillionTokens: 3_000,
+      outputPerMillionTokens: 30_000,
+      effectiveFrom: new Date('2026-06-01T00:00:00Z'),
+    })
+    // 今月分の付与の残りが 1
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 1,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 1 })
+    // 2,000 トークン出力したい長い応答（max_tokens で打ち切られる）
+    const requestedMaxTokens: number[] = []
+    const fake = new FakeLlmClient(() => ({ inputTokens: 0, outputTokens: 2_000 }))
+    const llm: LlmClient = {
+      stream(request) {
+        requestedMaxTokens.push(request.maxTokens)
+        return fake.stream(request)
+      },
+    }
+
+    await collect(send(llm, { ...alice, clientMessageId: crypto.randomUUID(), content: 'hi' }))
+
+    // (1 + 20) × 1M / 30,000 = 700 トークン。700 × 30,000 / 1M = 21 クレジットで、残高は 1 − 21 = −20
+    expect(requestedMaxTokens).toEqual([700])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: -20 }),
+    ])
+    expect(
+      await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.type, 'write_off')),
+    ).toEqual([])
+  })
+
+  it('出力単価が高く「残高 ＋ 超過上限」で 1 トークンも払えないとき（max_tokens が 0）LLM を呼ばずに残高不足のエラーを返し 送信は「失敗」になる', async () => {
+    const alice = await createUserWithConversation()
+    // 単価の改定で出力 1 トークンが 30 クレジットになった
+    const [model] = await db.select().from(models)
+    if (!model) throw new Error('準備: models の行がありません')
+    await db.insert(modelPrices).values({
+      modelId: model.id,
+      inputPerMillionTokens: 3_000,
+      outputPerMillionTokens: 30_000_000,
+      effectiveFrom: new Date('2026-06-01T00:00:00Z'),
+    })
+    // 今月分の付与の残りが 1（(1 + 20) × 1M / 30,000,000 = 0.7 → max_tokens は 0）
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 1,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 1 })
+    let llmCalled = false
+    const fake = new FakeLlmClient(() => ({ inputTokens: 1, outputTokens: 1 }))
+    const llm: LlmClient = {
+      stream(request) {
+        llmCalled = true
+        return fake.stream(request)
+      },
+    }
+    const clientMessageId = crypto.randomUUID()
+
+    const events = await collect(send(llm, { ...alice, clientMessageId, content: 'hi' }))
+
+    // max_tokens: 0 で LLM を呼ぶと、実際の API ではエラーになる
+    expect(events).toEqual([{ type: 'error', error: { type: 'insufficient_credits' } }])
+    expect(llmCalled).toBe(false)
+    expect(
+      await db.select().from(userMessages).where(eq(userMessages.clientMessageId, clientMessageId)),
+    ).toEqual([expect.objectContaining({ status: 'failed' })])
   })
 
   it('残高が 0 のとき LLM を呼ばずに残高不足のエラーを返し 送信は「失敗」になる', async () => {
@@ -286,6 +414,38 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
     expect(
       await db.select().from(userMessages).where(eq(userMessages.clientMessageId, clientMessageId)),
     ).toEqual([expect.objectContaining({ status: 'failed' })])
+  })
+
+  it('残高がマイナス（未精算あり）のとき LLM を呼ばずに残高不足のエラーを返す', async () => {
+    const alice = await createUserWithConversation()
+    // 今月分の付与を使い切り、さらに 8 を未精算にした状態（超過上限 20 の範囲内）
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 0,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: -8 })
+    let llmCalled = false
+    const fake = new FakeLlmClient(() => ({ inputTokens: 1, outputTokens: 1 }))
+    const llm: LlmClient = {
+      stream(request) {
+        llmCalled = true
+        return fake.stream(request)
+      },
+    }
+
+    const events = await collect(
+      send(llm, { ...alice, clientMessageId: crypto.randomUUID(), content: 'hi' }),
+    )
+
+    // 超過上限まで余裕があっても、未精算が残っている間は新しい送信を受け付けない
+    expect(events).toEqual([{ type: 'error', error: { type: 'insufficient_credits' } }])
+    expect(llmCalled).toBe(false)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: -8 }),
+    ])
   })
 
   it('消費の途中で保存が失敗したとき 応答・利用記録・消費がまとめてロールバックされ 残高は変わらず 送信は「失敗」になる', async () => {

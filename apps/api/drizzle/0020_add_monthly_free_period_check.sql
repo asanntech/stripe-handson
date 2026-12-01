@@ -1,0 +1,1 @@
+ALTER TABLE "credit_grants" ADD CONSTRAINT "credit_grants_monthly_free_has_period" CHECK ("credit_grants"."source" <> 'monthly_free' OR ("credit_grants"."grant_month" IS NOT NULL AND "credit_grants"."expires_at" IS NOT NULL));

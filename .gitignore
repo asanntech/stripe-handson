@@ -150,3 +150,6 @@ vite.config.ts.timestamp-*
 
 # TDD working files
 .tdd/
+
+# VS Code Local History extension
+.history/

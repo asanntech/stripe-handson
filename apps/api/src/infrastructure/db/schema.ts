@@ -10,6 +10,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core'
+import { OVERDRAFT_LIMIT } from '@/domain/overdraft'
 
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
@@ -149,37 +150,76 @@ export const creditGrants = pgTable(
   (t) => [
     // 無償付与はユーザーごとに月 1 回だけ（二重付与を止める最後の砦）。購入分は grant_month が null なので対象外
     unique('credit_grants_user_id_grant_month_unique').on(t.userId, t.grantMonth),
+    // 残量は付与額を超えず、0 未満にもしない（足りない分は未精算として残高をマイナスにする）
+    check(
+      'credit_grants_remaining_within_amount',
+      sql`${t.remaining} >= 0 AND ${t.remaining} <= ${t.amount}`,
+    ),
+    // 無償付与は付与月と失効日時を必ず持つ（付与月がないと月 1 回のユニーク制約が効かず、失効日時がないと失効しない）
+    check(
+      'credit_grants_monthly_free_has_period',
+      sql`${t.source} <> 'monthly_free' OR (${t.grantMonth} IS NOT NULL AND ${t.expiresAt} IS NOT NULL)`,
+    ),
   ],
 )
 
 // 残高行。ユーザーごとに 1 行で、残高のキャッシュを持つ（正は付与の残量と台帳）。
-// 第 4 章でロックの起点にする。初回の残高参照・送信のときに作る
-export const creditBalances = pgTable('credit_balances', {
-  userId: uuid()
-    .primaryKey()
-    .references(() => users.id),
-  balance: integer().notNull().default(0),
-  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-})
+// ロックの起点（クレジットを更新する Tx は最初にこの行を FOR UPDATE する）。初回の残高参照・送信のときに作る
+export const creditBalances = pgTable(
+  'credit_balances',
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => users.id),
+    balance: integer().notNull().default(0),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // 残高は −超過上限 までしか下げない（アプリの計算を誤ったときの最後の砦。plan.md「課金タイミングと超過ポリシー」）
+    check(
+      'credit_balances_within_overdraft_limit',
+      sql`${t.balance} >= ${sql.raw(String(-OVERDRAFT_LIMIT))}`,
+    ),
+  ],
+)
 
-// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効（購入・返金などは使う章で足す）
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消（購入・返金などは使う章で足す）
 export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'monthly_grant',
   'consumption',
   'expiration',
+  // 付与の残量で足りずに、残高をマイナスにした消費（未精算。次回の付与・購入で相殺する）
+  'overdraft',
+  // 未精算が超過上限を超えた分を引かずに戻す（事業者が負担する。正の値）
+  'write_off',
+  // 相殺: 付与のときに未精算分を新しい付与の残量から差し引く（付与を指す。負の値）
+  'settlement',
+  // 未精算の解消: 相殺した分の未精算を打ち消す（付与なし。正の値）
+  'overdraft_settled',
 ])
 
 // 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）
-export const creditLedgerEntries = pgTable('credit_ledger_entries', {
-  id: uuid().primaryKey().defaultRandom(),
-  userId: uuid()
-    .notNull()
-    .references(() => users.id),
-  type: creditLedgerEntryType().notNull(),
-  // 増減額（付与・購入は正、消費・失効は負）
-  amount: integer().notNull(),
-  creditGrantId: uuid()
-    .notNull()
-    .references(() => creditGrants.id),
-  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-})
+export const creditLedgerEntries = pgTable(
+  'credit_ledger_entries',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    type: creditLedgerEntryType().notNull(),
+    // 増減額（付与・購入は正、消費・失効・未精算は負）
+    amount: integer().notNull(),
+    // 対象の付与。未精算（overdraft）・切り捨て（write_off）はどの付与の残量も動かさないので null
+    creditGrantId: uuid().references(() => creditGrants.id),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // 付与を指さないのは未精算・切り捨て・未精算の解消だけ（普通の消費を付与なしで記録するバグを止める）。
+    // type は text にして比べる。enum に足した値は、足した Tx のコミットまで enum として使えず、
+    // マイグレーターは未適用のマイグレーションを 1 つの Tx で流すため（55P04 unsafe use of new value）
+    check(
+      'credit_ledger_entries_grant_only_when_required',
+      sql`(${t.creditGrantId} IS NULL) = (${t.type}::text IN ('overdraft', 'write_off', 'overdraft_settled'))`,
+    ),
+  ],
+)

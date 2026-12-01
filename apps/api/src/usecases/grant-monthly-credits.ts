@@ -1,7 +1,9 @@
 import { monthlyGrantPeriod } from '@/domain/monthly-grant'
+import { calculateSettlement } from '@/domain/overdraft'
 import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-repository'
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { CreditLedgerRepository } from '@/usecases/ports/credit-ledger-repository'
+import { expireOverdueGrants } from './expire-overdue-grants'
 
 // 月次の無償付与の額（plan.md「月次付与と失効」）
 const MONTHLY_FREE_CREDITS = 100
@@ -18,25 +20,18 @@ export const grantMonthlyCredits = async (
   { creditBalances, creditGrants, creditLedger }: MonthlyGrantRepositories,
   { userId, at }: { userId: string; at: Date },
 ): Promise<{ balance: number }> => {
-  // 素朴版: 読んだ値から計算し、計算した値で上書きする（同時に更新すると Lost Update が起きる。第 4 章で直す）
-  const { balance } = await creditBalances.findOrCreate(userId)
-  let newBalance = balance
+  // 残高行をロックしてから読む（消費・ほかの残高参照と同時に走っても、読んだ値から上書きして Lost Update にならない）
+  const { balance } = await creditBalances.findOrCreateForUpdate(userId)
+  const expired = await expireOverdueGrants({ creditGrants, creditLedger }, { userId, at })
+  let newBalance = balance - expired
 
-  // 前月までの無償付与の残りは繰り越さない（plan.md「月次付与と失効」）
-  for (const { grantId, remaining } of await creditGrants.findExpired({ userId, at })) {
-    await creditGrants.updateRemaining({ grantId, remaining: 0 })
-    await creditLedger.record({
-      userId,
-      type: 'expiration',
-      amount: -remaining,
-      creditGrantId: grantId,
-    })
-    newBalance -= remaining
-  }
-
+  // 未精算があれば、新しい付与の残量から差し引く（相殺）。残高はすでにマイナスで引いてあるので動かさず、
+  // 付与の残量を残高と一致させる（差し引かないと、ずれた分が翌月の失効で再び引かれる）
+  const settled = calculateSettlement({ balance: newBalance, amount: MONTHLY_FREE_CREDITS })
   const grant = await creditGrants.createMonthly({
     userId,
     amount: MONTHLY_FREE_CREDITS,
+    remaining: MONTHLY_FREE_CREDITS - settled,
     ...monthlyGrantPeriod(at),
   })
   // grant が null なら今月分は付与済み
@@ -47,6 +42,21 @@ export const grantMonthlyCredits = async (
       amount: MONTHLY_FREE_CREDITS,
       creditGrantId: grant.id,
     })
+    // 相殺した分は台帳に 2 行で記録する（付与を指す行の合計 = 付与の残量、全行の合計 = 残高を保つ）
+    if (settled > 0) {
+      await creditLedger.record({
+        userId,
+        type: 'settlement',
+        amount: -settled,
+        creditGrantId: grant.id,
+      })
+      await creditLedger.record({
+        userId,
+        type: 'overdraft_settled',
+        amount: settled,
+        creditGrantId: null,
+      })
+    }
     newBalance += MONTHLY_FREE_CREDITS
   }
 

@@ -1,9 +1,10 @@
 import type { GrantRemaining } from '@/domain/allocation'
 
-// 月次の無償付与（付与額をそのまま残量にする）
+// 月次の無償付与。残量は付与額から未精算の相殺額を引いた値（相殺がなければ付与額と同じ）
 export type NewMonthlyGrant = {
   userId: string
   amount: number
+  remaining: number
   grantMonth: string
   expiresAt: Date
 }
@@ -16,6 +17,6 @@ export interface CreditGrantRepository {
   findActive(key: { userId: string; at: Date }): Promise<GrantRemaining[]>
   // 失効日時を過ぎたのに残量がある付与を返す（遅延失効の対象）
   findExpired(key: { userId: string; at: Date }): Promise<GrantRemaining[]>
-  // 計算した残量で上書きする（第 3 章の素朴版: 同時に更新すると Lost Update が起きる）
+  // 計算した残量で上書きする（残高行をロックした Tx の中で呼ぶ。付与行は直接ロックしない）
   updateRemaining(grant: { grantId: string; remaining: number }): Promise<void>
 }

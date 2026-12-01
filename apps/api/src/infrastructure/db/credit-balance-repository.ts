@@ -4,7 +4,7 @@ import type { DbExecutor } from './client'
 import { creditBalances } from './schema'
 
 export const createCreditBalanceRepository = (db: DbExecutor): CreditBalanceRepository => ({
-  findOrCreate: async (userId) => {
+  findOrCreateForUpdate: async (userId) => {
     // すでにあれば何もしない（同時に作ろうとしても主キーで 1 行に収まる）
     await db
       .insert(creditBalances)
@@ -14,6 +14,7 @@ export const createCreditBalanceRepository = (db: DbExecutor): CreditBalanceRepo
       .select({ balance: creditBalances.balance })
       .from(creditBalances)
       .where(eq(creditBalances.userId, userId))
+      .for('update')
     if (!row) throw new Error('credit_balances の行が見つかりません（直前に作成済みのはず）')
     return row
   },

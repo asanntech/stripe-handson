@@ -16,13 +16,15 @@ describe('CreditGrantRepository: 月次付与の作成', () => {
     await db.$client.end()
   })
 
-  it('月次付与を作成したとき 無償の付与として 付与額と同じ残量・付与月・失効日時で保存される', async () => {
+  it('月次付与を作成したとき 無償の付与として 指定した付与額・残量・付与月・失効日時で保存される', async () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
 
+    // 残量は付与額から未精算の相殺額を引いた値（相殺がなければ付与額と同じ）
     const created = await createCreditGrantRepository(db).createMonthly({
       userId: alice.id,
       amount: 100,
+      remaining: 84,
       grantMonth: '2026-11-01',
       expiresAt: new Date('2026-11-30T15:00:00Z'),
     })
@@ -33,7 +35,7 @@ describe('CreditGrantRepository: 月次付与の作成', () => {
         userId: alice.id,
         source: 'monthly_free',
         amount: 100,
-        remaining: 100,
+        remaining: 84,
         grantMonth: '2026-11-01',
         expiresAt: new Date('2026-11-30T15:00:00Z'),
       }),
@@ -173,6 +175,7 @@ describe('CreditGrantRepository: 残量の上書き', () => {
     const created = await repository.createMonthly({
       userId: alice.id,
       amount: 100,
+      remaining: 100,
       grantMonth: '2026-11-01',
       expiresAt: new Date('2026-11-30T15:00:00Z'),
     })
