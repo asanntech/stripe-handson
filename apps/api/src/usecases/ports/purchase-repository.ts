@@ -30,4 +30,9 @@ export interface PurchaseRepository {
     userId: string
     idempotencyKey: string
   }): Promise<StoredPurchase | null>
+  // 作成した Checkout Session を購入に保存する（再送では Stripe を呼ばずにこの URL を返す）
+  attachCheckoutSession(input: {
+    purchaseId: string
+    checkoutSession: CheckoutSession
+  }): Promise<void>
 }

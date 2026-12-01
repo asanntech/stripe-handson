@@ -102,3 +102,41 @@ describe('PurchaseRepository: 冪等キーでの取得', () => {
     ).toBeNull()
   })
 })
+
+describe('PurchaseRepository: Checkout Session の保存', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('Checkout Session を保存したとき 冪等キーで引くとそのセッション ID・URL が返る', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const repository = createPurchaseRepository(db)
+    const idempotencyKey = '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11'
+    const created = await repository.create({
+      userId: alice.id,
+      idempotencyKey,
+      packId: 'small',
+      credits: 500,
+      amountJpy: 500,
+    })
+    if (!created.ok) throw new Error('準備: 購入を作れませんでした')
+
+    await repository.attachCheckoutSession({
+      purchaseId: created.value.id,
+      checkoutSession: { id: 'cs_test_1', url: 'https://checkout.stripe.com/c/pay/cs_test_1' },
+    })
+
+    expect(await repository.findByIdempotencyKey({ userId: alice.id, idempotencyKey })).toEqual({
+      id: created.value.id,
+      packId: 'small',
+      checkoutSession: { id: 'cs_test_1', url: 'https://checkout.stripe.com/c/pay/cs_test_1' },
+    })
+  })
+})

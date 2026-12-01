@@ -17,9 +17,27 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
 
   findByIdempotencyKey: async ({ userId, idempotencyKey }) => {
     const [row] = await db
-      .select({ id: purchases.id, packId: purchases.packId })
+      .select({
+        id: purchases.id,
+        packId: purchases.packId,
+        checkoutSessionId: purchases.checkoutSessionId,
+        checkoutUrl: purchases.checkoutUrl,
+      })
       .from(purchases)
       .where(and(eq(purchases.userId, userId), eq(purchases.idempotencyKey, idempotencyKey)))
-    return row ? { ...row, checkoutSession: null } : null
+    if (!row) return null
+    const { id, packId, checkoutSessionId, checkoutUrl } = row
+    const checkoutSession =
+      checkoutSessionId !== null && checkoutUrl !== null
+        ? { id: checkoutSessionId, url: checkoutUrl }
+        : null
+    return { id, packId, checkoutSession }
+  },
+
+  attachCheckoutSession: async ({ purchaseId, checkoutSession }) => {
+    await db
+      .update(purchases)
+      .set({ checkoutSessionId: checkoutSession.id, checkoutUrl: checkoutSession.url })
+      .where(eq(purchases.id, purchaseId))
   },
 })

@@ -243,6 +243,9 @@ export const purchases = pgTable(
     packId: text().notNull(),
     credits: integer().notNull(),
     amountJpy: integer().notNull(),
+    // Checkout Session。作成前や、作成がタイムアウトして結果を受け取れなかったときは null
+    checkoutSessionId: text(),
+    checkoutUrl: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   // 同じユーザーの同じ冪等キーは同じ購入（再送の判定は、先に SELECT せずこの制約で行う）。キーの名前空間はユーザーごと
