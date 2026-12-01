@@ -376,6 +376,38 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
     ).toEqual([expect.objectContaining({ status: 'failed' })])
   })
 
+  it('残高がマイナス（未精算あり）のとき LLM を呼ばずに残高不足のエラーを返す', async () => {
+    const alice = await createUserWithConversation()
+    // 今月分の付与を使い切り、さらに 8 を未精算にした状態（超過上限 20 の範囲内）
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 0,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: -8 })
+    let llmCalled = false
+    const fake = new FakeLlmClient(() => ({ inputTokens: 1, outputTokens: 1 }))
+    const llm: LlmClient = {
+      stream(request) {
+        llmCalled = true
+        return fake.stream(request)
+      },
+    }
+
+    const events = await collect(
+      send(llm, { ...alice, clientMessageId: crypto.randomUUID(), content: 'hi' }),
+    )
+
+    // 超過上限まで余裕があっても、未精算が残っている間は新しい送信を受け付けない
+    expect(events).toEqual([{ type: 'error', error: { type: 'insufficient_credits' } }])
+    expect(llmCalled).toBe(false)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: -8 }),
+    ])
+  })
+
   it('消費の途中で保存が失敗したとき 応答・利用記録・消費がまとめてロールバックされ 残高は変わらず 送信は「失敗」になる', async () => {
     const alice = await createUserWithConversation()
     const [grant] = await db
