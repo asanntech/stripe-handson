@@ -1,17 +1,26 @@
-// 台帳の記録。amount は残高の増減（付与は正、消費・失効・未精算は負）
-export type NewCreditLedgerEntry = {
+// 台帳の記録。amount は残高の増減（どの記録も残高を動かす。台帳の合計 = credit_balances.balance）。
+// type によって、付与の残量も動くか（付与を指す）、未精算だけが動くか（付与を指さない）が決まる。
+// この対応は DB の CHECK（credit_ledger_entries_grant_only_when_required）と同じで、型でも強制する
+export type NewCreditLedgerEntry = GrantLedgerEntry | UnsettledLedgerEntry
+
+// 付与を指す記録: 付与の残量も動く（付与を指す記録の合計 = credit_grants.remaining）
+// monthly_grant: 月次の無償付与（正）/ consumption: 消費（負）/ expiration: 失効（負）/
+// settlement: 相殺。付与のときに未精算分を付与の残量から差し引く（負）
+type GrantLedgerEntry = {
   userId: string
-  type:
-    | 'monthly_grant'
-    | 'consumption'
-    | 'expiration'
-    | 'overdraft'
-    | 'write_off'
-    | 'settlement'
-    | 'overdraft_settled'
+  type: 'monthly_grant' | 'consumption' | 'expiration' | 'settlement'
   amount: number
-  // 未精算（overdraft）・切り捨て（write_off）・未精算の解消（overdraft_settled）はどの付与の残量も動かさないので null
-  creditGrantId: string | null
+  creditGrantId: string
+}
+
+// 付与を指さない記録: 未精算だけが動く（付与を指さない記録の合計 = −未精算額）
+// overdraft: 未精算。付与の残量で足りなかった消費（負）/ write_off: 切り捨て。超過上限を超えた分を戻す（正）/
+// overdraft_settled: 未精算の解消。相殺した分の未精算を打ち消す（正）
+type UnsettledLedgerEntry = {
+  userId: string
+  type: 'overdraft' | 'write_off' | 'overdraft_settled'
+  amount: number
+  creditGrantId: null
 }
 
 // 想定外の DB エラー（接続断など）は例外のまま投げる（plan.md「エラーハンドリング方針」）
