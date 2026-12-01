@@ -249,5 +249,12 @@ export const purchases = pgTable(
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   // 同じユーザーの同じ冪等キーは同じ購入（再送の判定は、先に SELECT せずこの制約で行う）。キーの名前空間はユーザーごと
-  (t) => [unique('purchases_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey)],
+  (t) => [
+    unique('purchases_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey),
+    // Checkout Session の ID と URL は両方あるか両方ないか（片方だけだと「未保存」と読まれ、Stripe を呼び直してしまう）
+    check(
+      'purchases_checkout_session_complete',
+      sql`(${t.checkoutSessionId} IS NULL) = (${t.checkoutUrl} IS NULL)`,
+    ),
+  ],
 )

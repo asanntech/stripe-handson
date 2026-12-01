@@ -1,0 +1,1 @@
+ALTER TABLE "purchases" ADD CONSTRAINT "purchases_checkout_session_complete" CHECK (("purchases"."checkout_session_id" IS NULL) = ("purchases"."checkout_url" IS NULL));

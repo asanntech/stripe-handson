@@ -176,6 +176,13 @@
       "when": 1796095421035,
       "tag": "0024_add_checkout_session_to_purchases",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796098610240,
+      "tag": "0025_add_checkout_session_complete_check",
+      "breakpoints": true
     }
   ]
 }
