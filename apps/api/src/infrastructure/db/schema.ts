@@ -229,17 +229,22 @@ export const purchaseStatus = pgEnum('purchase_status', ['pending'])
 
 // 購入。決済の正本は Stripe で、これはその写し（plan.md「目的」）。
 // Checkout Session を作る前に作り、purchase.id を Stripe 側の Idempotency-Key にする
-export const purchases = pgTable('purchases', {
-  id: uuid().primaryKey().defaultRandom(),
-  userId: uuid()
-    .notNull()
-    .references(() => users.id),
-  // 購入 API の Idempotency-Key ヘッダー（再送で購入を作り直さないため）
-  idempotencyKey: uuid().notNull(),
-  status: purchaseStatus().notNull(),
-  // 購入時点のパック・クレジット数・金額（パックの定義が変わっても、この購入の内容は変えない）
-  packId: text().notNull(),
-  credits: integer().notNull(),
-  amountJpy: integer().notNull(),
-  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-})
+export const purchases = pgTable(
+  'purchases',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    // 購入 API の Idempotency-Key ヘッダー（再送で購入を作り直さないため）
+    idempotencyKey: uuid().notNull(),
+    status: purchaseStatus().notNull(),
+    // 購入時点のパック・クレジット数・金額（パックの定義が変わっても、この購入の内容は変えない）
+    packId: text().notNull(),
+    credits: integer().notNull(),
+    amountJpy: integer().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  // 同じユーザーの同じ冪等キーは同じ購入（再送の判定は、先に SELECT せずこの制約で行う）。キーの名前空間はユーザーごと
+  (t) => [unique('purchases_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey)],
+)

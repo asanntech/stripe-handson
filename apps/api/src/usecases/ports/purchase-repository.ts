@@ -9,8 +9,11 @@ export type NewPurchase = {
   amountJpy: number
 }
 
-// 想定外の DB エラー（接続断など）は例外のまま投げる（plan.md「エラーハンドリング方針」）
+// 同じユーザー・同じ冪等キーの購入がすでにある（UNIQUE (user_id, idempotency_key)）
+export type DuplicateIdempotencyKeyError = { type: 'duplicate_idempotency_key' }
+
+// 業務上の意味がある制約違反（重複）だけを Result で返し、想定外の DB エラー（接続断など）は例外のまま投げる（plan.md「エラーハンドリング方針」）
 export interface PurchaseRepository {
   // 購入を「未決済」で作る
-  create(purchase: NewPurchase): Promise<Result<{ id: string }, never>>
+  create(purchase: NewPurchase): Promise<Result<{ id: string }, DuplicateIdempotencyKeyError>>
 }

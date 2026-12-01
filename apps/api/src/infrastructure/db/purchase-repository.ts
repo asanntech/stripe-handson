@@ -1,4 +1,4 @@
-import { ok } from '@/domain/result'
+import { err, ok } from '@/domain/result'
 import type { PurchaseRepository } from '@/usecases/ports/purchase-repository'
 import type { DbExecutor } from './client'
 import { purchases } from './schema'
@@ -8,8 +8,9 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
     const [row] = await db
       .insert(purchases)
       .values({ ...purchase, status: 'pending' })
+      // 衝突したら何もせず 0 行を返す（例外にしないので Tx を壊さない）
+      .onConflictDoNothing({ target: [purchases.userId, purchases.idempotencyKey] })
       .returning({ id: purchases.id })
-    if (!row) throw new Error('purchases の INSERT が行を返しませんでした')
-    return ok(row)
+    return row ? ok(row) : err({ type: 'duplicate_idempotency_key' })
   },
 })

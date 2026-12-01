@@ -1,0 +1,1 @@
+ALTER TABLE "purchases" ADD CONSTRAINT "purchases_user_id_idempotency_key_unique" UNIQUE("user_id","idempotency_key");

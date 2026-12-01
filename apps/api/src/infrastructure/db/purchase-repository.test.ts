@@ -41,4 +41,24 @@ describe('PurchaseRepository: 購入の作成', () => {
       }),
     ])
   })
+
+  it('同じユーザー・同じ冪等キーで 2 回作ったとき 2 回目は重複エラーを返す（別ユーザーなら同じキーで作れる）', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [bob] = await db.insert(users).values({ name: 'bob' }).returning()
+    if (!bob) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const repository = createPurchaseRepository(db)
+    const idempotencyKey = '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11'
+    const purchase = { idempotencyKey, packId: 'small', credits: 500, amountJpy: 500 }
+
+    const first = await repository.create({ ...purchase, userId: alice.id })
+    const second = await repository.create({ ...purchase, userId: alice.id })
+    // キーの一意性はユーザーごと（再送のとき既存の購入を (user_id, idempotency_key) で引くのと範囲をそろえる）
+    const otherUser = await repository.create({ ...purchase, userId: bob.id })
+
+    expect(first.ok).toBe(true)
+    expect(second).toEqual({ ok: false, error: { type: 'duplicate_idempotency_key' } })
+    expect(otherUser.ok).toBe(true)
+    expect(await db.select().from(purchases)).toHaveLength(2)
+  })
 })
