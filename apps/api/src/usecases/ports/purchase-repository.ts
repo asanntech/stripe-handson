@@ -9,6 +9,16 @@ export type NewPurchase = {
   amountJpy: number
 }
 
+// 購入に紐づけた Stripe の Checkout Session
+export type CheckoutSession = { id: string; url: string }
+
+// 再送の判定に使う、保存済みの購入（Checkout Session は作成前やタイムアウトで未保存なら null）
+export type StoredPurchase = {
+  id: string
+  packId: string
+  checkoutSession: CheckoutSession | null
+}
+
 // 同じユーザー・同じ冪等キーの購入がすでにある（UNIQUE (user_id, idempotency_key)）
 export type DuplicateIdempotencyKeyError = { type: 'duplicate_idempotency_key' }
 
@@ -16,4 +26,8 @@ export type DuplicateIdempotencyKeyError = { type: 'duplicate_idempotency_key' }
 export interface PurchaseRepository {
   // 購入を「未決済」で作る
   create(purchase: NewPurchase): Promise<Result<{ id: string }, DuplicateIdempotencyKeyError>>
+  findByIdempotencyKey(key: {
+    userId: string
+    idempotencyKey: string
+  }): Promise<StoredPurchase | null>
 }

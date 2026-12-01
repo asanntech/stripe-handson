@@ -62,3 +62,43 @@ describe('PurchaseRepository: 購入の作成', () => {
     expect(await db.select().from(purchases)).toHaveLength(2)
   })
 })
+
+describe('PurchaseRepository: 冪等キーでの取得', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('冪等キーで購入を引いたとき パックと保存済みの Checkout Session（未保存なら null）を返す', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const repository = createPurchaseRepository(db)
+    const idempotencyKey = '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11'
+    const created = await repository.create({
+      userId: alice.id,
+      idempotencyKey,
+      packId: 'large',
+      credits: 2000,
+      amountJpy: 1800,
+    })
+    if (!created.ok) throw new Error('準備: 購入を作れませんでした')
+
+    expect(await repository.findByIdempotencyKey({ userId: alice.id, idempotencyKey })).toEqual({
+      id: created.value.id,
+      packId: 'large',
+      checkoutSession: null,
+    })
+    // 別の冪等キーの購入はない
+    expect(
+      await repository.findByIdempotencyKey({
+        userId: alice.id,
+        idempotencyKey: 'a3b0c9d2-5e61-4f7a-8b9c-0d1e2f3a4b5c',
+      }),
+    ).toBeNull()
+  })
+})
