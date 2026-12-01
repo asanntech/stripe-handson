@@ -13,6 +13,7 @@ import {
   users,
 } from '@/infrastructure/db/schema'
 import { consumeCredits } from './consume-credits'
+import { grantMonthlyCredits } from './grant-monthly-credits'
 
 describe('クレジットの消費（consumeCredits）', () => {
   const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
@@ -84,7 +85,7 @@ describe('クレジットの消費（consumeCredits）', () => {
     ])
   })
 
-  it('失効日時を過ぎた付与に残量があるとき（失効バッチ未実行）その付与からは消費しない', async () => {
+  it('失効日時を過ぎた付与に残量があるとき（失効バッチ未実行）その付与からは消費せず 消費の前に失効させる', async () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
     // 生成中に月をまたいだ場合など、前月の無償付与がまだ失効処理されずに残っている
@@ -122,11 +123,15 @@ describe('クレジットの消費（consumeCredits）', () => {
 
     expect(await db.select().from(creditGrants)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: expired.id, remaining: 50 }),
+        expect.objectContaining({ id: expired.id, remaining: 0 }),
         expect.objectContaining({ id: purchase.id, remaining: 482 }),
       ]),
     )
-    expect(await db.select().from(creditLedgerEntries)).toEqual([
+    // 消費は購入分からだけ。失効した付与の残り 50 は、消費ではなく失効として記録される
+    expect(
+      await db.select().from(creditLedgerEntries).orderBy(asc(creditLedgerEntries.amount)),
+    ).toEqual([
+      expect.objectContaining({ type: 'expiration', amount: -50, creditGrantId: expired.id }),
       expect.objectContaining({ type: 'consumption', amount: -18, creditGrantId: purchase.id }),
     ])
   })
@@ -200,5 +205,52 @@ describe('クレジットの消費（consumeCredits）', () => {
       expect.objectContaining({ type: 'overdraft', amount: -18, creditGrantId: null }),
       expect.objectContaining({ type: 'write_off', amount: 11, creditGrantId: null }),
     ])
+  })
+
+  it('失効日時を過ぎて未処理の付与が残高に含まれたまま 月をまたいで消費が完了したとき 先に失効させてから超過上限を判定し その後の残高参照も CHECK 違反にならない', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 11 月分の残り 30。失効日時（12/1 0:00 JST）を過ぎたが、まだ誰もアクセスしておらず失効処理されていない
+    const [november] = await db
+      .insert(creditGrants)
+      .values({
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 30,
+        grantMonth: '2026-11-01',
+        expiresAt: new Date('2026-11-30T15:00:00Z'),
+      })
+      .returning()
+    if (!november) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    // 残高 30 には、もう使えない 11 月分の 30 が含まれている
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 30 })
+    const december1 = new Date('2026-11-30T15:00:20Z')
+
+    // 11/30 23:59:50 JST に送信し、生成中に月が変わって 12/1 0:00:20 JST に 25 クレジットで完了した
+    await consumeCredits(repositories, { userId: alice.id, credits: 25, at: december1 })
+
+    // 使える残高は 0。11 月分を失効させ、25 のうち 20 を未精算、5 を切り捨てる
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: november.id, remaining: 0 }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: -20 }),
+    ])
+    expect(
+      await db.select().from(creditLedgerEntries).orderBy(asc(creditLedgerEntries.amount)),
+    ).toEqual([
+      expect.objectContaining({ type: 'expiration', amount: -30, creditGrantId: november.id }),
+      expect.objectContaining({ type: 'overdraft', amount: -25, creditGrantId: null }),
+      expect.objectContaining({ type: 'write_off', amount: 5, creditGrantId: null }),
+    ])
+
+    // 12/1 9:00 JST に残高を参照: 失効済みなので二重に引かれず、12 月分が付与される（−20 + 100）
+    expect(
+      await grantMonthlyCredits(repositories, {
+        userId: alice.id,
+        at: new Date('2026-12-01T00:00:00Z'),
+      }),
+    ).toEqual({ balance: 80 })
   })
 })
