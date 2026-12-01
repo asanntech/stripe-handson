@@ -1,5 +1,8 @@
 import { ORPCError } from '@orpc/server'
+import { z } from 'zod'
 import { authedOrpc, orpc } from './setup'
+
+const idempotencyKeySchema = z.uuid()
 
 export const router = orpc.router({
   health: {
@@ -20,6 +23,29 @@ export const router = orpc.router({
     get: authedOrpc.balance.get.handler(({ context }) =>
       context.getBalance({ userId: context.userId }),
     ),
+  },
+  purchases: {
+    create: authedOrpc.purchases.create.handler(async ({ input, context, errors }) => {
+      // 冪等キーはヘッダーで受け取る（input ではなく HTTP の慣習に合わせる）。購入行の列が uuid なので形式もここで確かめる
+      const idempotencyKey = idempotencyKeySchema.safeParse(context.headers.get('idempotency-key'))
+      if (!idempotencyKey.success) throw errors.INVALID_IDEMPOTENCY_KEY()
+      const result = await context.purchaseCredits({
+        ...input,
+        userId: context.userId,
+        idempotencyKey: idempotencyKey.data,
+      })
+      if (result.ok) return result.value
+      // ユースケースのエラーを contract のエラーへ変換する（変換し忘れると default の satisfies never が typecheck で止める）
+      const { error } = result
+      switch (error.type) {
+        case 'idempotency_key_mismatch':
+          throw errors.IDEMPOTENCY_KEY_MISMATCH()
+        case 'checkout_unavailable':
+          throw errors.CHECKOUT_UNAVAILABLE({ cause: error })
+        default:
+          throw new Error(`未対応のエラー: ${JSON.stringify(error satisfies never)}`)
+      }
+    }),
   },
   messages: {
     send: authedOrpc.messages.send.handler(async function* ({ input, context, errors }) {

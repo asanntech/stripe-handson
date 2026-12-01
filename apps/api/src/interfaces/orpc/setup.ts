@@ -5,6 +5,7 @@ import type { Result } from '@/domain/result'
 import type { authenticate } from '@/usecases/authenticate'
 import type { createConversation } from '@/usecases/create-conversation'
 import type { getBalance } from '@/usecases/get-balance'
+import type { purchaseCredits } from '@/usecases/purchase-credits'
 import type { sendMessage } from '@/usecases/send-message'
 
 // oRPC のセットアップ: contract を実装する procedure ビルダー（orpc / 認証済みの authedOrpc）と、
@@ -16,6 +17,7 @@ export type RpcContext = {
   createConversation: Bound<typeof createConversation>
   getBalance: Bound<typeof getBalance>
   sendMessage: Bound<typeof sendMessage>
+  purchaseCredits: Bound<typeof purchaseCredits>
 }
 
 // ユースケースの関数の型から第 1 引数（deps）を除いた、依存を束ねたあとの型。
