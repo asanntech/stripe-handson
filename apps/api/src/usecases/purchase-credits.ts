@@ -24,7 +24,20 @@ export const purchaseCredits = async (
 ): Promise<Result<{ purchaseId: string; checkoutUrl: string }, PurchaseCreditsError>> => {
   const pack = CREDIT_PACKS[input.packId]
   const created = await deps.purchases.create({ ...input, ...pack })
-  if (!created.ok) throw new Error('未対応: 同じ冪等キーの再送')
+  if (!created.ok) {
+    // 作成の失敗は重複（同じ冪等キーの購入がすでにある）だけ。種類を足したら、ここが typecheck で止まる
+    created.error.type satisfies 'duplicate_idempotency_key'
+    const existing = await deps.purchases.findByIdempotencyKey(input)
+    if (existing === null) {
+      // 衝突した直後に行が消えることはない（削除しない）ため、ここに来たらバグ
+      throw new Error('冪等キーが衝突したのに既存の購入が見つかりません')
+    }
+    // セッションを保存済みなら、Stripe を呼ばずに同じ URL を返す
+    if (existing.checkoutSession !== null) {
+      return ok({ purchaseId: existing.id, checkoutUrl: existing.checkoutSession.url })
+    }
+    throw new Error('未対応: セッション未保存の購入への再送')
+  }
   const purchaseId = created.value.id
 
   const session = await deps.paymentGateway.createCheckoutSession({

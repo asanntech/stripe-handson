@@ -73,4 +73,26 @@ describe('クレジットの購入（purchaseCredits）', () => {
       },
     ])
   })
+
+  it('同じ冪等キーで再送したとき 購入を作り直さず、Stripe を呼ばずに保存済みの URL を返す', async () => {
+    const userId = await createUser('alice')
+    const gateway = new FakePaymentGateway()
+    const input = {
+      userId,
+      idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+      packId: 'small',
+    } as const
+    const first = unwrap(await purchase(gateway, input))
+    // 再送では Stripe を呼ばない（呼ばれたら失敗させて気づけるようにする）
+    const unreachable: PaymentGateway = {
+      createCheckoutSession: async () => {
+        throw new Error('保存済みのセッションがあるのに Stripe を呼びました')
+      },
+    }
+
+    const resent = unwrap(await purchase(unreachable, input))
+
+    expect(resent).toEqual(first)
+    expect(await db.select().from(purchases)).toHaveLength(1)
+  })
 })
