@@ -60,7 +60,10 @@ export class StripePaymentGateway implements PaymentGateway {
   }
 }
 
-// 同じ Idempotency-Key で再送すれば回復しうる失敗（タイムアウトを含む通信の失敗・Stripe 側の 5xx・レート制限）
+// 同じ Idempotency-Key で再送すれば回復しうる失敗（タイムアウトを含む通信の失敗・Stripe 側の 5xx・
+// 同じキーのリクエストが Stripe 側でまだ処理中の 409・レート制限）。
+// SDK は 400 / 401 / 402 / 403 / 404 / 429 以外のステータスを StripeAPIError にするため、409 も StripeAPIError に入る
+// （同じキーの同時の再送で、SDK の再試行を使い切っても 500 ではなく 503 になるのはこのため）
 const isRetryable = (error: unknown): boolean =>
   error instanceof Stripe.errors.StripeConnectionError ||
   error instanceof Stripe.errors.StripeAPIError ||
