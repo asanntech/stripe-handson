@@ -25,9 +25,13 @@ export const grantMonthlyCredits = async (
   const expired = await expireOverdueGrants({ creditGrants, creditLedger }, { userId, at })
   let newBalance = balance - expired
 
+  // 未精算があれば、新しい付与の残量から差し引く（相殺）。残高はすでにマイナスで引いてあるので動かさず、
+  // 付与の残量を残高と一致させる（差し引かないと、ずれた分が翌月の失効で再び引かれる）
+  const settled = calculateSettlement({ balance: newBalance, amount: MONTHLY_FREE_CREDITS })
   const grant = await creditGrants.createMonthly({
     userId,
     amount: MONTHLY_FREE_CREDITS,
+    remaining: MONTHLY_FREE_CREDITS - settled,
     ...monthlyGrantPeriod(at),
   })
   // grant が null なら今月分は付与済み
@@ -38,14 +42,8 @@ export const grantMonthlyCredits = async (
       amount: MONTHLY_FREE_CREDITS,
       creditGrantId: grant.id,
     })
-    // 未精算があれば、新しい付与の残量から差し引く（相殺）。残高はすでにマイナスで引いてあるので動かさず、
-    // 付与の残量を残高と一致させる（差し引かないと、ずれた分が翌月の失効で再び引かれる）
-    const settled = calculateSettlement({ balance: newBalance, amount: MONTHLY_FREE_CREDITS })
+    // 相殺した分は台帳に 2 行で記録する（付与を指す行の合計 = 付与の残量、全行の合計 = 残高を保つ）
     if (settled > 0) {
-      await creditGrants.updateRemaining({
-        grantId: grant.id,
-        remaining: MONTHLY_FREE_CREDITS - settled,
-      })
       await creditLedger.record({
         userId,
         type: 'settlement',

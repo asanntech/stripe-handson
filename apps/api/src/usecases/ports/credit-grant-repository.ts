@@ -1,9 +1,10 @@
 import type { GrantRemaining } from '@/domain/allocation'
 
-// 月次の無償付与（付与額をそのまま残量にする）
+// 月次の無償付与。残量は付与額から未精算の相殺額を引いた値（相殺がなければ付与額と同じ）
 export type NewMonthlyGrant = {
   userId: string
   amount: number
+  remaining: number
   grantMonth: string
   expiresAt: Date
 }

@@ -4,10 +4,10 @@ import type { DbExecutor } from './client'
 import { creditGrants } from './schema'
 
 export const createCreditGrantRepository = (db: DbExecutor): CreditGrantRepository => ({
-  createMonthly: async ({ amount, ...grant }) => {
+  createMonthly: async (grant) => {
     const [row] = await db
       .insert(creditGrants)
-      .values({ ...grant, source: 'monthly_free', amount, remaining: amount })
+      .values({ ...grant, source: 'monthly_free' })
       .onConflictDoNothing({ target: [creditGrants.userId, creditGrants.grantMonth] })
       .returning({ id: creditGrants.id })
     return row ?? null
