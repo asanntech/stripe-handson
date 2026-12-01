@@ -12,7 +12,8 @@ import { createPurchaseRepository } from './infrastructure/db/purchase-repositor
 import { createTransactionManager } from './infrastructure/db/transaction-manager'
 import { createUserRepository } from './infrastructure/db/user-repository'
 import { FakeLlmClient } from './infrastructure/llm/fake-llm-client'
-import { FakePaymentGateway } from './infrastructure/payment/fake-payment-gateway'
+import { createStripe } from './infrastructure/payment/setup'
+import { StripePaymentGateway } from './infrastructure/payment/stripe-payment-gateway'
 import { createHonoApp } from './interfaces/hono/app'
 import { authenticate } from './usecases/authenticate'
 import { createConversation } from './usecases/create-conversation'
@@ -29,8 +30,14 @@ const modelPrices = createModelPriceRepository(db)
 const purchases = createPurchaseRepository(db)
 // 実 LLM には接続しない（plan.md）。開発時はストリーミングが目で追える速さで 30 トークン返す
 const llm = new FakeLlmClient(() => ({ inputTokens: 10, outputTokens: 30, chunkDelayMs: 50 }))
-// Stripe の実装（StripePaymentGateway）に差し替えるまでは Fake を使う
-const paymentGateway = new FakePaymentGateway()
+// Stripe はテストモードのキーで実 API に接続する（決済後の戻り先はフロントエンドの画面）
+const paymentGateway = new StripePaymentGateway(
+  createStripe({ secretKey: requireEnv('STRIPE_SECRET_KEY') }),
+  {
+    successUrl: requireEnv('CHECKOUT_SUCCESS_URL'),
+    cancelUrl: requireEnv('CHECKOUT_CANCEL_URL'),
+  },
+)
 
 // ユースケースごとに、使うリポジトリだけを束ねて渡す（ここがユースケースの依存の一覧）
 const app = createHonoApp({
