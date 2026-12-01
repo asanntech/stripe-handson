@@ -1,0 +1,1 @@
+ALTER TABLE "credit_grants" ADD CONSTRAINT "credit_grants_remaining_within_amount" CHECK ("credit_grants"."remaining" >= 0 AND "credit_grants"."remaining" <= "credit_grants"."amount");

@@ -134,6 +134,13 @@
       "when": 1796085262804,
       "tag": "0018_add_write_off_to_credit_ledger_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796090215703,
+      "tag": "0019_add_remaining_within_amount_check",
+      "breakpoints": true
     }
   ]
 }
