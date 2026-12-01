@@ -26,6 +26,12 @@ export const contract = {
     // クレジットのパックを購入する。Idempotency-Key ヘッダー（UUID）が必須で、同じキーの再送には同じ購入を返す。
     // 返す checkoutUrl（Stripe Checkout）へユーザーを送り、決済の完了は Webhook で受け取る
     create: oc
+      .errors({
+        INVALID_IDEMPOTENCY_KEY: {
+          status: 400,
+          message: 'The Idempotency-Key header is required and must be a UUID',
+        },
+      })
       .input(z.object({ packId: z.enum(['small', 'large']) }))
       .output(z.object({ purchaseId: z.uuid(), checkoutUrl: z.url() })),
   },

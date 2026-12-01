@@ -6,7 +6,7 @@ import { createTestRpcContext } from '@test/helpers/rpc-context'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
-import { users } from '@/infrastructure/db/schema'
+import { purchases, users } from '@/infrastructure/db/schema'
 import { createHonoApp } from '@/interfaces/hono/app'
 
 // API 経由で確かめるのは、Idempotency-Key ヘッダーの受け渡し・入力の検証・ユースケースのエラー → contract のエラーの変換だけ。
@@ -55,5 +55,21 @@ describe('購入 API', () => {
       checkoutUrl: expect.stringMatching(/^https:\/\//),
     })
     expect(resent).toEqual(first)
+  })
+
+  it('Idempotency-Key ヘッダーがない・UUID でないとき 400 を返し 購入を作らない', async () => {
+    const userId = await createUser()
+    const withoutKey = createClient({ 'x-user-id': userId })
+    const invalidKey = createClient({ 'x-user-id': userId, 'idempotency-key': 'not-a-uuid' })
+
+    await expect(withoutKey.purchases.create({ packId: 'small' })).rejects.toMatchObject({
+      code: 'INVALID_IDEMPOTENCY_KEY',
+      status: 400,
+    })
+    await expect(invalidKey.purchases.create({ packId: 'small' })).rejects.toMatchObject({
+      code: 'INVALID_IDEMPOTENCY_KEY',
+      status: 400,
+    })
+    expect(await db.select().from(purchases)).toEqual([])
   })
 })

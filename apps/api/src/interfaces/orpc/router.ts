@@ -1,5 +1,8 @@
 import { ORPCError } from '@orpc/server'
+import { z } from 'zod'
 import { authedOrpc, orpc } from './setup'
+
+const idempotencyKeySchema = z.uuid()
 
 export const router = orpc.router({
   health: {
@@ -22,13 +25,14 @@ export const router = orpc.router({
     ),
   },
   purchases: {
-    create: authedOrpc.purchases.create.handler(async ({ input, context }) => {
-      const idempotencyKey = context.headers.get('idempotency-key')
-      if (idempotencyKey === null) throw new Error('未対応: Idempotency-Key ヘッダーがない')
+    create: authedOrpc.purchases.create.handler(async ({ input, context, errors }) => {
+      // 冪等キーはヘッダーで受け取る（input ではなく HTTP の慣習に合わせる）。購入行の列が uuid なので形式もここで確かめる
+      const idempotencyKey = idempotencyKeySchema.safeParse(context.headers.get('idempotency-key'))
+      if (!idempotencyKey.success) throw errors.INVALID_IDEMPOTENCY_KEY()
       const result = await context.purchaseCredits({
         ...input,
         userId: context.userId,
-        idempotencyKey,
+        idempotencyKey: idempotencyKey.data,
       })
       if (!result.ok) throw new ORPCError('INTERNAL_SERVER_ERROR', { cause: result.error })
       return result.value
