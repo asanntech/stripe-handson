@@ -34,8 +34,17 @@ export const router = orpc.router({
         userId: context.userId,
         idempotencyKey: idempotencyKey.data,
       })
-      if (!result.ok) throw new ORPCError('INTERNAL_SERVER_ERROR', { cause: result.error })
-      return result.value
+      if (result.ok) return result.value
+      // ユースケースのエラーを contract のエラーへ変換する（変換し忘れると default の satisfies never が typecheck で止める）
+      const { error } = result
+      switch (error.type) {
+        case 'idempotency_key_mismatch':
+          throw errors.IDEMPOTENCY_KEY_MISMATCH()
+        case 'checkout_unavailable':
+          throw errors.CHECKOUT_UNAVAILABLE({ cause: error })
+        default:
+          throw new Error(`未対応のエラー: ${JSON.stringify(error satisfies never)}`)
+      }
     }),
   },
   messages: {

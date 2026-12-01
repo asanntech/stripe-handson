@@ -31,6 +31,12 @@ export const contract = {
           status: 400,
           message: 'The Idempotency-Key header is required and must be a UUID',
         },
+        IDEMPOTENCY_KEY_MISMATCH: {
+          status: 422,
+          message: 'The Idempotency-Key was already used for a different purchase',
+        },
+        // 同じ Idempotency-Key で再送すれば、二重に作らずに続きから作り直す
+        CHECKOUT_UNAVAILABLE: { status: 503, message: 'Could not create a checkout session' },
       })
       .input(z.object({ packId: z.enum(['small', 'large']) }))
       .output(z.object({ purchaseId: z.uuid(), checkoutUrl: z.url() })),

@@ -16,24 +16,26 @@ import { authenticate } from '@/usecases/authenticate'
 import { createConversation } from '@/usecases/create-conversation'
 import { getBalance } from '@/usecases/get-balance'
 import type { LlmClient } from '@/usecases/ports/llm-client'
+import type { PaymentGateway } from '@/usecases/ports/payment-gateway'
 import { purchaseCredits } from '@/usecases/purchase-credits'
 import { sendMessage } from '@/usecases/send-message'
 
 // テスト用の oRPC Initial Context の組み立て（本番は server.ts）。RpcContext の項目は必須なので、依存を足すと両方が型エラーで知らせる
-// llm を省略したときは、1 トークンだけ返す Fake を使う（LLM を使わないテスト向け）
+// llm を省略したときは、1 トークンだけ返す Fake を使う（LLM を使わないテスト向け）。paymentGateway を省略したときは、常に成功する Fake を使う
 export const createTestRpcContext = ({
   db,
   llm = new FakeLlmClient(() => ({ inputTokens: 1, outputTokens: 1 })),
+  paymentGateway = new FakePaymentGateway(),
 }: {
   db: Db
   llm?: LlmClient
+  paymentGateway?: PaymentGateway
 }): RpcContext => {
   const users = createUserRepository(db)
   const conversations = createConversationRepository(db)
   const messages = createMessageRepository(db)
   const modelPrices = createModelPriceRepository(db)
   const purchases = createPurchaseRepository(db)
-  const paymentGateway = new FakePaymentGateway()
   return {
     checkDatabase: createDatabaseHealthCheck(db),
     authenticate: (input) => authenticate({ users }, input),
