@@ -20,7 +20,7 @@ export const MODEL = 'fake-model'
 // conversation_not_found: 会話が存在しないか、他人の会話（存在を知らせないため区別しない）
 // llm_unavailable: LLM のストリームが途中で切れ、応答も usage も得られなかった
 // message_in_progress: 同じ client_message_id の送信が生成中で、返せる応答がない
-// insufficient_credits: 残高が 0 以下で送信できない（LLM は呼ばない）
+// insufficient_credits: 残高が 0 以下か、残高 ＋ 超過上限で出力を 1 トークンも払えず送信できない（LLM は呼ばない）
 // duplicate_reply: 応答の二重保存を DB 制約が止めた（再送の排他をすり抜けたバグなので 500 にする）
 // model_price_not_found: モデルの単価が登録されていない（設定の不備なので 500 にする）
 // 想定外の DB エラー（接続断など）はここに含めず、例外のまま投げる（最上位で 500 になる）
@@ -146,6 +146,11 @@ async function* generateReply(
     let usage: LlmUsage | null = null
     // 単独の送信で残高が −超過上限 を下回らないよう、払える分だけ出力させる
     const maxTokens = calculateMaxTokens({ balance, price })
+    // 1 トークンも払えないなら送信できない（max_tokens: 0 で LLM を呼ぶと、実際の API ではエラーになる）
+    if (maxTokens === 0) {
+      yield await fail({ type: 'insufficient_credits' })
+      return
+    }
     for await (const event of deps.llm.stream({ model: MODEL, prompt, maxTokens })) {
       if (event.type === 'delta') {
         response += event.text

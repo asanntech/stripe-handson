@@ -346,6 +346,46 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
     ).toEqual([])
   })
 
+  it('出力単価が高く「残高 ＋ 超過上限」で 1 トークンも払えないとき（max_tokens が 0）LLM を呼ばずに残高不足のエラーを返し 送信は「失敗」になる', async () => {
+    const alice = await createUserWithConversation()
+    // 単価の改定で出力 1 トークンが 30 クレジットになった
+    const [model] = await db.select().from(models)
+    if (!model) throw new Error('準備: models の行がありません')
+    await db.insert(modelPrices).values({
+      modelId: model.id,
+      inputPerMillionTokens: 3_000,
+      outputPerMillionTokens: 30_000_000,
+      effectiveFrom: new Date('2026-06-01T00:00:00Z'),
+    })
+    // 今月分の付与の残りが 1（(1 + 20) × 1M / 30,000,000 = 0.7 → max_tokens は 0）
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 1,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 1 })
+    let llmCalled = false
+    const fake = new FakeLlmClient(() => ({ inputTokens: 1, outputTokens: 1 }))
+    const llm: LlmClient = {
+      stream(request) {
+        llmCalled = true
+        return fake.stream(request)
+      },
+    }
+    const clientMessageId = crypto.randomUUID()
+
+    const events = await collect(send(llm, { ...alice, clientMessageId, content: 'hi' }))
+
+    // max_tokens: 0 で LLM を呼ぶと、実際の API ではエラーになる
+    expect(events).toEqual([{ type: 'error', error: { type: 'insufficient_credits' } }])
+    expect(llmCalled).toBe(false)
+    expect(
+      await db.select().from(userMessages).where(eq(userMessages.clientMessageId, clientMessageId)),
+    ).toEqual([expect.objectContaining({ status: 'failed' })])
+  })
+
   it('残高が 0 のとき LLM を呼ばずに残高不足のエラーを返し 送信は「失敗」になる', async () => {
     const alice = await createUserWithConversation()
     // 今月分の付与を使い切った状態
