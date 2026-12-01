@@ -95,4 +95,20 @@ describe('クレジットの購入（purchaseCredits）', () => {
     expect(resent).toEqual(first)
     expect(await db.select().from(purchases)).toHaveLength(1)
   })
+
+  it('同じ冪等キーで別のパックを指定したとき 冪等キーの内容不一致を返し、Stripe を呼ばない', async () => {
+    const userId = await createUser('alice')
+    const gateway = new FakePaymentGateway()
+    const idempotencyKey = '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11'
+    unwrap(await purchase(gateway, { userId, idempotencyKey, packId: 'small' }))
+
+    const mismatched = await purchase(gateway, { userId, idempotencyKey, packId: 'large' })
+
+    expect(mismatched).toEqual({ ok: false, error: { type: 'idempotency_key_mismatch' } })
+    // 最初の購入の内容は変えず、Stripe にも新しいセッションを作らない
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({ packId: 'small', credits: 500, amountJpy: 500 }),
+    ])
+    expect(gateway.createdCount).toBe(1)
+  })
 })

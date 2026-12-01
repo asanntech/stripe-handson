@@ -1,5 +1,5 @@
 import { CREDIT_PACKS, type CreditPackId } from '@/domain/credit-packs'
-import { ok, type Result } from '@/domain/result'
+import { err, ok, type Result } from '@/domain/result'
 import type { PaymentGateway, PaymentGatewayError } from '@/usecases/ports/payment-gateway'
 import type { PurchaseRepository } from '@/usecases/ports/purchase-repository'
 
@@ -10,7 +10,8 @@ export type PurchaseCreditsInput = {
   packId: CreditPackId
 }
 
-export type PurchaseCreditsError = PaymentGatewayError
+// idempotency_key_mismatch: 同じ冪等キーで、最初の購入と違う内容（パック）が指定された（キーの使い回しなどのクライアントのバグ）
+export type PurchaseCreditsError = PaymentGatewayError | { type: 'idempotency_key_mismatch' }
 
 type Deps = {
   purchases: PurchaseRepository
@@ -32,6 +33,8 @@ export const purchaseCredits = async (
       // 衝突した直後に行が消えることはない（削除しない）ため、ここに来たらバグ
       throw new Error('冪等キーが衝突したのに既存の購入が見つかりません')
     }
+    // 同じキーは同じ購入なので、内容が違えば再送ではない（最初の購入を返すと、頼んだものと違う決済ページに送ってしまう）
+    if (existing.packId !== input.packId) return err({ type: 'idempotency_key_mismatch' })
     // セッションを保存済みなら、Stripe を呼ばずに同じ URL を返す
     if (existing.checkoutSession !== null) {
       return ok({ purchaseId: existing.id, checkoutUrl: existing.checkoutSession.url })
