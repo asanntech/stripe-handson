@@ -1,3 +1,4 @@
+import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
 import { unwrap } from '@test/helpers/result'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
@@ -188,6 +189,47 @@ describe('クレジットの購入（purchaseCredits）', () => {
     // Tx の中で Stripe を呼ぶと、応答を待つ間（タイムアウトなら数十秒）接続とロックを握ったままになる
     expect(visibleDuringCheckout).toEqual([
       expect.objectContaining({ status: 'pending', checkoutSessionId: null }),
+    ])
+  })
+
+  it('バリアで同じ冪等キーの 2 リクエストを A が Stripe の応答待ち → B が最後まで → A の再開 の順に進めたとき 購入は 1 行・セッションは 1 つで、両方に同じ URL を返す', async () => {
+    const userId = await createUser('alice')
+    const aInCheckout = createBarrier()
+    const bDone = createBarrier()
+    const fake = new FakePaymentGateway()
+    let calls = 0
+    // A（1 回目の呼び出し）だけ、Stripe 側でセッションを作ったあと応答を返す前に止める
+    const gateway: PaymentGateway = {
+      createCheckoutSession: async (request) => {
+        const result = await fake.createCheckoutSession(request)
+        if (++calls === 1) {
+          aInCheckout.open()
+          await bDone.wait()
+        }
+        return result
+      },
+    }
+    const input = {
+      userId,
+      idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+      packId: 'small',
+    } as const
+
+    const a = purchase(gateway, input)
+    await aInCheckout.wait()
+    // B は A の購入と衝突し、セッション未保存なので同じ purchase.id で Stripe を呼ぶ
+    const b = unwrap(await purchase(gateway, input))
+    bDone.open()
+    const aResult = unwrap(await a)
+
+    expect(aResult).toEqual(b)
+    expect(fake.createdCount).toBe(1)
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({
+        id: b.purchaseId,
+        checkoutSessionId: 'cs_test_1',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_1',
+      }),
     ])
   })
 })
