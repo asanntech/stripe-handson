@@ -53,4 +53,37 @@ describe('credit_grants の制約', () => {
     expect(await updateRemaining(grantId, 0)).toBeNull()
     expect(await updateRemaining(grantId, 100)).toBeNull()
   })
+
+  it('無償付与（monthly_free）を付与月・失効日時なしで作ろうとしたとき CHECK 制約で拒否され 購入分は両方なしで作れる', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const insertGrant = (grant: Partial<typeof creditGrants.$inferInsert>) =>
+      db
+        .insert(creditGrants)
+        .values({
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 100,
+          grantMonth: '2026-11-01',
+          expiresAt: new Date('2026-11-30T15:00:00Z'),
+          ...grant,
+        })
+        .then(() => null)
+        .catch((e: unknown) => e)
+
+    // 23514: check_violation（付与月がないと月 1 回のユニーク制約が効かず、失効日時がないと失効しない）
+    expect(getPgErrorCode(await insertGrant({ grantMonth: null }))).toBe('23514')
+    expect(getPgErrorCode(await insertGrant({ expiresAt: null }))).toBe('23514')
+    // 購入分は月に紐づかず、失効もしない
+    expect(
+      await insertGrant({
+        source: 'purchase',
+        amount: 500,
+        remaining: 500,
+        grantMonth: null,
+        expiresAt: null,
+      }),
+    ).toBeNull()
+  })
 })

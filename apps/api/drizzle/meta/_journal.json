@@ -141,6 +141,13 @@
       "when": 1796090215703,
       "tag": "0019_add_remaining_within_amount_check",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796090345467,
+      "tag": "0020_add_monthly_free_period_check",
+      "breakpoints": true
     }
   ]
 }
