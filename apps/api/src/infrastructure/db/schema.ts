@@ -173,13 +173,15 @@ export const creditBalances = pgTable(
   ],
 )
 
-// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算（購入・返金などは使う章で足す）
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て（購入・返金などは使う章で足す）
 export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'monthly_grant',
   'consumption',
   'expiration',
   // 付与の残量で足りずに、残高をマイナスにした消費（未精算。次回の付与・購入で相殺する）
   'overdraft',
+  // 未精算が超過上限を超えた分を引かずに戻す（事業者が負担する。正の値）
+  'write_off',
 ])
 
 // 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）
@@ -193,17 +195,17 @@ export const creditLedgerEntries = pgTable(
     type: creditLedgerEntryType().notNull(),
     // 増減額（付与・購入は正、消費・失効・未精算は負）
     amount: integer().notNull(),
-    // 対象の付与。未精算（overdraft）はどの付与の残量も減らさないので null
+    // 対象の付与。未精算（overdraft）・切り捨て（write_off）はどの付与の残量も動かさないので null
     creditGrantId: uuid().references(() => creditGrants.id),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    // 付与を指さないのは未精算だけ（普通の消費を付与なしで記録するバグを止める）。
+    // 付与を指さないのは未精算・切り捨てだけ（普通の消費を付与なしで記録するバグを止める）。
     // type は text にして比べる。enum に足した値は、足した Tx のコミットまで enum として使えず、
     // マイグレーターは未適用のマイグレーションを 1 つの Tx で流すため（55P04 unsafe use of new value）
     check(
       'credit_ledger_entries_grant_only_when_required',
-      sql`(${t.creditGrantId} IS NULL) = (${t.type}::text = 'overdraft')`,
+      sql`(${t.creditGrantId} IS NULL) = (${t.type}::text IN ('overdraft', 'write_off'))`,
     ),
   ],
 )

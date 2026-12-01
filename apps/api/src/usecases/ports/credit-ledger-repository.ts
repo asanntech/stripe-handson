@@ -1,9 +1,9 @@
 // 台帳の記録。amount は残高の増減（付与は正、消費・失効・未精算は負）
 export type NewCreditLedgerEntry = {
   userId: string
-  type: 'monthly_grant' | 'consumption' | 'expiration' | 'overdraft'
+  type: 'monthly_grant' | 'consumption' | 'expiration' | 'overdraft' | 'write_off'
   amount: number
-  // 未精算（overdraft）はどの付与の残量も減らさないので null
+  // 未精算（overdraft）・切り捨て（write_off）はどの付与の残量も動かさないので null
   creditGrantId: string | null
 }
 

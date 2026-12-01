@@ -57,4 +57,16 @@ describe('credit_ledger_entries の制約', () => {
     // 23514: check_violation（未精算は付与の残量を減らさないので、付与を指さない）
     expect(getPgErrorCode(error)).toBe('23514')
   })
+
+  it('付与を指す切り捨て（write_off）を記録しようとしたとき CHECK 制約で拒否される', async () => {
+    const { userId, grantId } = await createUserWithGrant()
+
+    const error = await db
+      .insert(creditLedgerEntries)
+      .values({ userId, type: 'write_off', amount: 11, creditGrantId: grantId })
+      .catch((e: unknown) => e)
+
+    // 23514: check_violation（切り捨ては付与の残量を動かさないので、付与を指さない）
+    expect(getPgErrorCode(error)).toBe('23514')
+  })
 })

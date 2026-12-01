@@ -168,4 +168,37 @@ describe('クレジットの消費（consumeCredits）', () => {
       expect.objectContaining({ type: 'overdraft', amount: -8, creditGrantId: null }),
     ])
   })
+
+  it('すでに残高がマイナスのとき（同時送信の後発）消費で −上限（−20）を超える分は引かずに 台帳に切り捨て（write_off）として記録される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 先に完了した送信で、付与を使い切って残高が −13 になった状態
+    await db.insert(creditGrants).values({
+      userId: alice.id,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 0,
+      grantMonth: '2026-11-01',
+      expiresAt: new Date('2026-11-30T15:00:00Z'),
+    })
+    await db.insert(creditBalances).values({ userId: alice.id, balance: -13 })
+
+    await consumeCredits(repositories, {
+      userId: alice.id,
+      credits: 18,
+      at: new Date('2026-11-15T00:00:00Z'),
+    })
+
+    // −13 − 18 = −31 になるところを −20 で止める（7 を引き、11 を切り捨て）
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: -20 }),
+    ])
+    // 未精算は不足分の全量で記録し、切り捨てた分を戻す（台帳の合計 −18 + 11 = −7 が残高の変化と一致する）
+    expect(
+      await db.select().from(creditLedgerEntries).orderBy(asc(creditLedgerEntries.amount)),
+    ).toEqual([
+      expect.objectContaining({ type: 'overdraft', amount: -18, creditGrantId: null }),
+      expect.objectContaining({ type: 'write_off', amount: 11, creditGrantId: null }),
+    ])
+  })
 })

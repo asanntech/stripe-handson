@@ -127,6 +127,13 @@
       "when": 1796084272076,
       "tag": "0017_add_overdraft_to_credit_ledger_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796085262804,
+      "tag": "0018_add_write_off_to_credit_ledger_entries",
+      "breakpoints": true
     }
   ]
 }
