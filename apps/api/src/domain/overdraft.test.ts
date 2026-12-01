@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyOverdraftLimit } from '@/domain/overdraft'
+import { applyOverdraftLimit, calculateSettlement } from '@/domain/overdraft'
 
 describe('超過上限の適用', () => {
   it('消費後の残高が −上限（−20）以上のとき 全量を残高から引き 切り捨てはない', () => {
@@ -25,5 +25,21 @@ describe('超過上限の適用', () => {
 
   it('消費後の残高がちょうど −上限 のとき 全量を引き 切り捨てはない', () => {
     expect(applyOverdraftLimit({ balance: 0, credits: 20 })).toEqual({ charged: 20, writtenOff: 0 })
+  })
+})
+
+describe('付与のときの相殺額', () => {
+  it('未精算がないとき 相殺しない', () => {
+    expect(calculateSettlement({ balance: 30, amount: 100 })).toBe(0)
+    expect(calculateSettlement({ balance: 0, amount: 100 })).toBe(0)
+  })
+
+  it('未精算が付与額より少ないとき 未精算の全額を相殺する', () => {
+    expect(calculateSettlement({ balance: -16, amount: 100 })).toBe(16)
+  })
+
+  it('未精算が付与額以上のとき 付与額までだけ相殺する（付与の残量を 0 未満にしない）', () => {
+    expect(calculateSettlement({ balance: -150, amount: 100 })).toBe(100)
+    expect(calculateSettlement({ balance: -100, amount: 100 })).toBe(100)
   })
 })

@@ -1,4 +1,5 @@
 import { monthlyGrantPeriod } from '@/domain/monthly-grant'
+import { calculateSettlement } from '@/domain/overdraft'
 import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-repository'
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { CreditLedgerRepository } from '@/usecases/ports/credit-ledger-repository'
@@ -39,7 +40,7 @@ export const grantMonthlyCredits = async (
     })
     // 未精算があれば、新しい付与の残量から差し引く（相殺）。残高はすでにマイナスで引いてあるので動かさず、
     // 付与の残量を残高と一致させる（差し引かないと、ずれた分が翌月の失効で再び引かれる）
-    const settled = Math.min(Math.max(-newBalance, 0), MONTHLY_FREE_CREDITS)
+    const settled = calculateSettlement({ balance: newBalance, amount: MONTHLY_FREE_CREDITS })
     if (settled > 0) {
       await creditGrants.updateRemaining({
         grantId: grant.id,

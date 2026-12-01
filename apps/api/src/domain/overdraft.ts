@@ -21,3 +21,13 @@ export const applyOverdraftLimit = ({
   const charged = Math.min(credits, balance + OVERDRAFT_LIMIT)
   return { charged, writtenOff: credits - charged }
 }
+
+// 付与のときに、未精算のうち新しい付与の残量から差し引く額（相殺額）。付与の残量を 0 未満にしないよう付与額を超えない。
+// balance は付与を足す前の残高（マイナスの分が未精算）
+export const calculateSettlement = ({
+  balance,
+  amount,
+}: {
+  balance: number
+  amount: number
+}): number => Math.min(Math.max(-balance, 0), amount)
