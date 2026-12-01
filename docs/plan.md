@@ -38,6 +38,7 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
   - 入出力トークン数は利用履歴として別途記録する。
 - 各ユーザーに **毎月 100 クレジットを無償付与**（JST 暦月、月末失効）。
 - 使い切ったら **個人でプリペイド購入**（Stripe Checkout、**有効期限なし**）。
+  - 商品は **固定パック**（ドメインの定数。small = 500 クレジット / ¥500、large = 2,000 クレジット / ¥1,800）。購入行には購入時点のパック・クレジット数・金額を固定して保存する。
 - 有償 / 無償は台帳上で区別する（前払式支払手段を意識）。
 - **消費順**: 失効が早いもの（無償付与）→ 購入分（古い順）。並び: `expires_at NULLS LAST, created_at, id`
 - 消費時は失効バッチの実行有無に関わらず **必ず `expires_at > now()` で絞る**。
@@ -76,7 +77,7 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 | `credit_balances` | ユーザーごと 1 行。残高キャッシュ（マイナスの分が未精算額） | **ロックの起点**。`CHECK (balance >= -20)` |
 | `credit_grants` | クレジット付与（付与額・残量・有効期限・有償/無償・`source`: `monthly_free` / `purchase`） | 消費順 index、失効対象の部分 index、`UNIQUE (purchase_id)`、`UNIQUE (user_id, grant_month)` |
 | `credit_ledger_entries` | 追記のみの台帳（付与・購入・消費・失効・未精算・切り捨て・返金・相殺） | 付与を指さない（`credit_grant_id` が NULL）のは未精算・切り捨て・未精算の解消だけ（CHECK）。付与を指す行の合計 = 付与の残量、付与を指さない行の合計 = −未精算額 |
-| `purchases` | 購入（未決済 → 支払済み → 返金…） | `UNIQUE (user_id, idempotency_key)`、`UNIQUE (checkout_session_id)` |
+| `purchases` | 購入（未決済 → 支払済み → 返金…）。購入時点のパック・クレジット数・金額と、Checkout Session の ID・URL を持つ | `UNIQUE (user_id, idempotency_key)`、Checkout Session の ID と URL は両方あるか両方ないか（CHECK）、`UNIQUE (checkout_session_id)`（第 6 章） |
 | `stripe_events` | Webhook 受信箱 | `UNIQUE (event_id)`、未処理取得用の部分 index |
 | `outbox` | 外部 API 呼び出し依頼（返金など） | 未処理取得用の部分 index |
 
@@ -93,8 +94,13 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 
 ### 購入
 
-1. クライアントが `Idempotency-Key` ヘッダー付きで購入 API を呼ぶ → `purchases` を「未決済」で作成。
-2. `purchase.id` を Stripe 側の Idempotency-Key にして Checkout Session を作成（**DB Tx の外**）。
+1. クライアントが `Idempotency-Key` ヘッダー（UUID）付きで購入 API を呼ぶ → `purchases` を「未決済」で作成（コミットしてから次へ）。
+   - 同じキーの再送は `UNIQUE (user_id, idempotency_key)` の衝突で判定し、既存の購入を同じ `(user_id, idempotency_key)` で引く（一意性と読み取りの範囲をそろえる）。
+   - 内容（パック）が違えば「冪等キーの内容不一致」（422）。Checkout Session を保存済みなら、Stripe を呼ばずにその URL を返す。
+2. `purchase.id` を Stripe 側の Idempotency-Key にして Checkout Session を作成（**DB Tx の外**）し、ID・URL を購入に保存する。
+   - タイムアウトで結果を受け取れなかった（Stripe 側では作成済みかもしれない）ときは 503 を返し、購入は未決済・セッション未保存のまま残す。
+     同じキーで再送されたら同じ `purchase.id` で呼び直すので、Stripe は 1 回目に作ったセッションを返す（同じキーの同時の再送も同様）。
+   - 購入 API の冪等キーをそのまま Stripe に渡さない。Stripe の冪等キーはアカウント全体で一意だが、購入 API のキーはユーザーごとにしか一意でなく、クライアントに Stripe 側のキーを決めさせないため。
 3. Webhook `checkout.session.completed` → 受信箱 → ワーカーが「支払済み」へ遷移しクレジット付与を作成（`UNIQUE (purchase_id)`）、未精算分を相殺。
 
 ### Webhook 受信箱
@@ -218,6 +224,12 @@ DB 関連のバグを機械的に止めることを主目的とする。
 | ロック起点 | 残高行（credit_balances） | 付与行の直接ロック / Advisory Lock | 付与行に残高が分散すると合計への CHECK が効かないため。直接ロック版は第 4 章の実験で扱う |
 | Webhook | 受信箱 ＋ 非同期ワーカー | 同期処理 / 段階移行 | `SKIP LOCKED`・リトライ・部分インデックスまで学べる |
 | 購入記録 | 先に自前の購入行を作成 | Webhook 受信後に作成 | 自社 API と Stripe API 双方の冪等キーを学べる |
+| 購入の商品 | 固定パック（ドメインの定数）。購入行に内容を固定 | 単一パック / 任意数量 | 同じ冪等キーで別のパックを指定する「内容不一致」を自然に検証でき、金額計算のロジックは増やさない |
+| 購入の再送時の Checkout Session | 保存済みなら DB の URL を返し、未保存のときだけ `purchase.id` を冪等キーにして Stripe を呼び直す | 毎回 Stripe を呼び、Stripe 側の冪等性に任せる | Stripe の冪等キーの保持期間（24 時間）が切れたあとの再送でも、2 つ目のセッションを作らない |
+| 購入 API の冪等キーの範囲 | ユーザーごと（`UNIQUE (user_id, idempotency_key)`） | 全体で一意（`UNIQUE (idempotency_key)`） | 再送時に既存の購入を引く範囲とそろえる。全体で一意にすると、他人のキーで衝突したのに自分の購入が見つからない（キーだけで引けば他人の URL を返す）ずれが生まれる |
+| Stripe 側の冪等キー | `purchase.id` | 購入 API の冪等キーをそのまま渡す | Stripe の冪等キーはアカウント全体で一意。購入 1 件にセッション 1 つと対応し、クライアントに Stripe 側のキーを決めさせない |
+| Checkout の価格の指定 | `price_data`（ドメインの定数の金額をその場で渡す） | Stripe の商品カタログ（Product / Price）を登録し、価格 ID を渡す | クレジット数と金額を 1 か所（ドメイン）に置け、購入行への固定・内容不一致の判定と同じ値で扱える。ダッシュボードの準備と価格 ID の同期が要らない。商品ごとの売上集計はしにくくなる |
+| Stripe 呼び出しの失敗の扱い | 通信の失敗・Stripe 側の 5xx・レート制限だけ想定内（503、同じキーで再送）。それ以外は例外（500） | すべて 503 | パラメーターの誤りや認証の失敗は再送しても直らないバグ・設定ミスなので、5xx のログで気づけるようにする |
 | 送信の冪等性 | `client_message_id` ＋ 課金 1 回 | ストリーム再開まで / 後付け | DB 学習に集中 |
 | メッセージのテーブル | 送信 `user_messages` と応答 `assistant_messages` に分割 | `messages` 1 テーブル ＋ role 列 / 1 ターン 1 行 | 役割ごとの列を NOT NULL にでき、拡張時も該当テーブルだけを触ればよい。「送信 1 回に応答 1 つ」を UNIQUE で保証できる |
 | 返金 | アプリ発（Outbox）＋ ダッシュボード発 | ダッシュボード発のみ / なし | Outbox の題材 |
