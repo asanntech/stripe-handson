@@ -37,6 +37,27 @@ export const grantMonthlyCredits = async (
       amount: MONTHLY_FREE_CREDITS,
       creditGrantId: grant.id,
     })
+    // 未精算があれば、新しい付与の残量から差し引く（相殺）。残高はすでにマイナスで引いてあるので動かさず、
+    // 付与の残量を残高と一致させる（差し引かないと、ずれた分が翌月の失効で再び引かれる）
+    const settled = Math.min(Math.max(-newBalance, 0), MONTHLY_FREE_CREDITS)
+    if (settled > 0) {
+      await creditGrants.updateRemaining({
+        grantId: grant.id,
+        remaining: MONTHLY_FREE_CREDITS - settled,
+      })
+      await creditLedger.record({
+        userId,
+        type: 'settlement',
+        amount: -settled,
+        creditGrantId: grant.id,
+      })
+      await creditLedger.record({
+        userId,
+        type: 'overdraft_settled',
+        amount: settled,
+        creditGrantId: null,
+      })
+    }
     newBalance += MONTHLY_FREE_CREDITS
   }
 

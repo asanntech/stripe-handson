@@ -1,7 +1,7 @@
 import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
 import { waitUntilAnyWaitingForLock } from '@test/helpers/lock'
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { ok } from '@/domain/result'
@@ -239,5 +239,27 @@ describe('残高の参照（getBalance）', () => {
     expect(await db.select().from(creditGrants)).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: purchase.id, remaining: 32 })]),
     )
+  })
+
+  it('未精算 16 があるときに月次付与したとき 新しい付与の残量は 84 で残高と一致し 台帳に相殺（付与を指す −16）と未精算の解消（付与なし ＋16）が記録される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 前月までに付与を使い切り、さらに 16 を未精算にした状態（今月分はまだ付与されていない）
+    await db.insert(creditBalances).values({ userId: alice.id, balance: -16 })
+
+    const result = await balanceOf(alice.id)
+
+    // −16 + 100 = 84。付与の残量も 100 − 16 = 84 にして、残高と一致させる
+    expect(result).toEqual({ balance: 84 })
+    const [grant] = await db.select().from(creditGrants)
+    expect(grant).toMatchObject({ source: 'monthly_free', amount: 100, remaining: 84 })
+    // 付与を指す行の合計（100 − 16）= 付与の残量、付与なしの行の合計（+16）= 未精算の解消
+    expect(
+      await db.select().from(creditLedgerEntries).orderBy(asc(creditLedgerEntries.amount)),
+    ).toEqual([
+      expect.objectContaining({ type: 'settlement', amount: -16, creditGrantId: grant?.id }),
+      expect.objectContaining({ type: 'overdraft_settled', amount: 16, creditGrantId: null }),
+      expect.objectContaining({ type: 'monthly_grant', amount: 100, creditGrantId: grant?.id }),
+    ])
   })
 })

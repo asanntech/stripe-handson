@@ -148,6 +148,13 @@
       "when": 1796090345467,
       "tag": "0020_add_monthly_free_period_check",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796091623087,
+      "tag": "0021_add_settlement_to_credit_ledger_entries",
+      "breakpoints": true
     }
   ]
 }
