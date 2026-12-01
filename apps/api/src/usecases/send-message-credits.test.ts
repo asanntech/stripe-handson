@@ -304,6 +304,48 @@ describe('メッセージ送信のクレジット（sendMessage）', () => {
     ])
   })
 
+  it('残高が少なく出力単価が高いとき 「残高 ＋ 超過上限」で払える分の max_tokens が LLM に渡され 長い応答は打ち切られて残高は −上限 で止まる（切り捨てなし）', async () => {
+    const alice = await createUserWithConversation()
+    // 単価の改定で出力単価が上がった（1024 トークンの出力で 31 クレジット）
+    const [model] = await db.select().from(models)
+    if (!model) throw new Error('準備: models の行がありません')
+    await db.insert(modelPrices).values({
+      modelId: model.id,
+      inputPerMillionTokens: 3_000,
+      outputPerMillionTokens: 30_000,
+      effectiveFrom: new Date('2026-06-01T00:00:00Z'),
+    })
+    // 今月分の付与の残りが 1
+    await db.insert(creditGrants).values({
+      userId: alice.userId,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 1,
+      ...monthlyGrantPeriod(new Date()),
+    })
+    await db.insert(creditBalances).values({ userId: alice.userId, balance: 1 })
+    // 2,000 トークン出力したい長い応答（max_tokens で打ち切られる）
+    const requestedMaxTokens: number[] = []
+    const fake = new FakeLlmClient(() => ({ inputTokens: 0, outputTokens: 2_000 }))
+    const llm: LlmClient = {
+      stream(request) {
+        requestedMaxTokens.push(request.maxTokens)
+        return fake.stream(request)
+      },
+    }
+
+    await collect(send(llm, { ...alice, clientMessageId: crypto.randomUUID(), content: 'hi' }))
+
+    // (1 + 20) × 1M / 30,000 = 700 トークン。700 × 30,000 / 1M = 21 クレジットで、残高は 1 − 21 = −20
+    expect(requestedMaxTokens).toEqual([700])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.userId, balance: -20 }),
+    ])
+    expect(
+      await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.type, 'write_off')),
+    ).toEqual([])
+  })
+
   it('残高が 0 のとき LLM を呼ばずに残高不足のエラーを返し 送信は「失敗」になる', async () => {
     const alice = await createUserWithConversation()
     // 今月分の付与を使い切った状態

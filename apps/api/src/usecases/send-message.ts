@@ -1,4 +1,5 @@
 import { calculateCredits } from '@/domain/credit'
+import { calculateMaxTokens } from '@/domain/max-tokens'
 import { ok } from '@/domain/result'
 import type { ConversationRepository } from '@/usecases/ports/conversation-repository'
 import type { LlmClient, LlmError, LlmUsage } from '@/usecases/ports/llm-client'
@@ -13,9 +14,8 @@ import { type ConsumptionRepositories, consumeCredits } from './consume-credits'
 import { grantMonthlyCredits, type MonthlyGrantRepositories } from './grant-monthly-credits'
 import { runDetached } from './run-detached'
 
-// モデルは単一（クライアントからの選択はスコープ外）。max_tokens は第 4 章で残高から算出する
+// モデルは単一（クライアントからの選択はスコープ外）
 export const MODEL = 'fake-model'
-const MAX_TOKENS = 1024
 
 // conversation_not_found: 会話が存在しないか、他人の会話（存在を知らせないため区別しない）
 // llm_unavailable: LLM のストリームが途中で切れ、応答も usage も得られなかった
@@ -133,14 +133,20 @@ async function* generateReply(
     )
     // 残高は残高行をロックしてから読んだ値なので、コミット中の消費を待ってから判定できる。
     // チェックを通ったあとに別の送信が消費して残高を超えることはありうる（仮押さえなし）。その分は超過ポリシーで扱う
-    if (granted.ok && granted.value.balance <= 0) {
+    // 想定内のエラーはない（error は never）ので、この分岐には来ない
+    if (!granted.ok)
+      throw new Error('送信前の月次付与は Err を返さないはず', { cause: granted.error })
+    const { balance } = granted.value
+    if (balance <= 0) {
       yield await fail({ type: 'insufficient_credits' })
       return
     }
 
     let response = ''
     let usage: LlmUsage | null = null
-    for await (const event of deps.llm.stream({ model: MODEL, prompt, maxTokens: MAX_TOKENS })) {
+    // 単独の送信で残高が −超過上限 を下回らないよう、払える分だけ出力させる
+    const maxTokens = calculateMaxTokens({ balance, price })
+    for await (const event of deps.llm.stream({ model: MODEL, prompt, maxTokens })) {
       if (event.type === 'delta') {
         response += event.text
         yield event
