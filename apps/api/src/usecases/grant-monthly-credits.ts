@@ -2,6 +2,7 @@ import { monthlyGrantPeriod } from '@/domain/monthly-grant'
 import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-repository'
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { CreditLedgerRepository } from '@/usecases/ports/credit-ledger-repository'
+import { expireOverdueGrants } from './expire-overdue-grants'
 
 // 月次の無償付与の額（plan.md「月次付与と失効」）
 const MONTHLY_FREE_CREDITS = 100
@@ -20,19 +21,8 @@ export const grantMonthlyCredits = async (
 ): Promise<{ balance: number }> => {
   // 残高行をロックしてから読む（消費・ほかの残高参照と同時に走っても、読んだ値から上書きして Lost Update にならない）
   const { balance } = await creditBalances.findOrCreateForUpdate(userId)
-  let newBalance = balance
-
-  // 前月までの無償付与の残りは繰り越さない（plan.md「月次付与と失効」）
-  for (const { grantId, remaining } of await creditGrants.findExpired({ userId, at })) {
-    await creditGrants.updateRemaining({ grantId, remaining: 0 })
-    await creditLedger.record({
-      userId,
-      type: 'expiration',
-      amount: -remaining,
-      creditGrantId: grantId,
-    })
-    newBalance -= remaining
-  }
+  const expired = await expireOverdueGrants({ creditGrants, creditLedger }, { userId, at })
+  let newBalance = balance - expired
 
   const grant = await creditGrants.createMonthly({
     userId,
