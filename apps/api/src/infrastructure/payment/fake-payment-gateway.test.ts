@@ -17,4 +17,21 @@ describe('FakePaymentGateway', () => {
     expect(other.value.id).not.toBe(first.value.id)
     expect(gateway.createdCount).toBe(2)
   })
+
+  it('「作成後にタイムアウト」を指定したとき Stripe 側にはセッションを作ったうえでエラーを返し、同じ冪等キーの再試行でそのセッションを返す', async () => {
+    let attempt = 0
+    // 1 回目だけ、作成後に応答が届かない（タイムアウト）
+    const gateway = new FakePaymentGateway(() => ({ timeoutAfterCreate: ++attempt === 1 }))
+
+    const timedOut = await gateway.createCheckoutSession({ ...request, idempotencyKey: 'key-1' })
+    expect(timedOut).toEqual({
+      ok: false,
+      error: { type: 'checkout_unavailable', cause: expect.anything() },
+    })
+    expect(gateway.createdCount).toBe(1)
+
+    const retried = await gateway.createCheckoutSession({ ...request, idempotencyKey: 'key-1' })
+    expect(retried).toEqual({ ok: true, value: expect.objectContaining({ id: 'cs_test_1' }) })
+    expect(gateway.createdCount).toBe(1)
+  })
 })
