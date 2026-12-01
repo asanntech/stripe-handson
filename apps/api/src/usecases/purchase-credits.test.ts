@@ -132,4 +132,31 @@ describe('クレジットの購入（purchaseCredits）', () => {
       expect.objectContaining({ status: 'pending', checkoutSessionId: null, checkoutUrl: null }),
     ])
   })
+
+  it('Checkout 作成がタイムアウトしたあと同じ冪等キーで再送したとき 2 つ目のセッションを作らず、同じセッションの URL を返して保存する', async () => {
+    const userId = await createUser('alice')
+    let attempt = 0
+    // 1 回目だけ、Stripe 側でセッションを作ったあとに応答が届かない
+    const gateway = new FakePaymentGateway(() => ({ timeoutAfterCreate: ++attempt === 1 }))
+    const input = {
+      userId,
+      idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+      packId: 'small',
+    } as const
+    const timedOut = await purchase(gateway, input)
+    expect(timedOut.ok).toBe(false)
+
+    const resent = unwrap(await purchase(gateway, input))
+
+    // 同じ purchase.id を Stripe の冪等キーにして呼び直すので、1 回目に作られたセッションが返る
+    expect(resent.checkoutUrl).toBe('https://checkout.stripe.com/c/pay/cs_test_1')
+    expect(gateway.createdCount).toBe(1)
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({
+        id: resent.purchaseId,
+        checkoutSessionId: 'cs_test_1',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_1',
+      }),
+    ])
+  })
 })
