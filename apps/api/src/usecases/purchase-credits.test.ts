@@ -1,0 +1,76 @@
+import { truncateAllTables } from '@test/helpers/database'
+import { unwrap } from '@test/helpers/result'
+import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { requireEnv } from '@/config'
+import { createDb } from '@/infrastructure/db/client'
+import { createPurchaseRepository } from '@/infrastructure/db/purchase-repository'
+import { purchases, users } from '@/infrastructure/db/schema'
+import { FakePaymentGateway } from '@/infrastructure/payment/fake-payment-gateway'
+import type { CheckoutSessionRequest, PaymentGateway } from '@/usecases/ports/payment-gateway'
+import { type PurchaseCreditsInput, purchaseCredits } from './purchase-credits'
+
+describe('クレジットの購入（purchaseCredits）', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  // 依存は本物のリポジトリ（実 PostgreSQL）を渡し、Stripe だけ Fake にする（.claude/rules/testing.md）
+  const purchase = (paymentGateway: PaymentGateway, input: PurchaseCreditsInput) =>
+    purchaseCredits({ purchases: createPurchaseRepository(db), paymentGateway }, input)
+
+  const createUser = async (name: string) => {
+    const [user] = await db.insert(users).values({ name }).returning()
+    if (!user) throw new Error('準備: users の INSERT が行を返しませんでした')
+    return user.id
+  }
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('新しい冪等キーで購入したとき 未決済の購入を作り、purchase.id を冪等キーにして作った Checkout Session の URL を返し、セッションを購入に保存する', async () => {
+    const userId = await createUser('alice')
+    const requests: CheckoutSessionRequest[] = []
+    const gateway = new FakePaymentGateway((request) => {
+      requests.push(request)
+      return {}
+    })
+
+    const result = unwrap(
+      await purchase(gateway, {
+        userId,
+        idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+        packId: 'large',
+      }),
+    )
+
+    expect(result).toEqual({
+      purchaseId: expect.any(String),
+      checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_1',
+    })
+    // 購入時点のパックの内容を固定して保存し、作ったセッションを紐づける
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({
+        id: result.purchaseId,
+        userId,
+        status: 'pending',
+        packId: 'large',
+        credits: 2000,
+        amountJpy: 1800,
+        checkoutSessionId: 'cs_test_1',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_1',
+      }),
+    ])
+    // Stripe 側の冪等キーは購入 ID（購入 API の冪等キーではない）
+    expect(requests).toEqual([
+      {
+        idempotencyKey: result.purchaseId,
+        purchaseId: result.purchaseId,
+        credits: 2000,
+        amountJpy: 1800,
+      },
+    ])
+  })
+})
