@@ -6,14 +6,17 @@ import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-
 import { createDatabaseHealthCheck } from '@/infrastructure/db/health-check'
 import { createMessageRepository } from '@/infrastructure/db/message-repository'
 import { createModelPriceRepository } from '@/infrastructure/db/model-price-repository'
+import { createPurchaseRepository } from '@/infrastructure/db/purchase-repository'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { createUserRepository } from '@/infrastructure/db/user-repository'
 import { FakeLlmClient } from '@/infrastructure/llm/fake-llm-client'
+import { FakePaymentGateway } from '@/infrastructure/payment/fake-payment-gateway'
 import type { RpcContext } from '@/interfaces/orpc/setup'
 import { authenticate } from '@/usecases/authenticate'
 import { createConversation } from '@/usecases/create-conversation'
 import { getBalance } from '@/usecases/get-balance'
 import type { LlmClient } from '@/usecases/ports/llm-client'
+import { purchaseCredits } from '@/usecases/purchase-credits'
 import { sendMessage } from '@/usecases/send-message'
 
 // テスト用の oRPC Initial Context の組み立て（本番は server.ts）。RpcContext の項目は必須なので、依存を足すと両方が型エラーで知らせる
@@ -29,6 +32,8 @@ export const createTestRpcContext = ({
   const conversations = createConversationRepository(db)
   const messages = createMessageRepository(db)
   const modelPrices = createModelPriceRepository(db)
+  const purchases = createPurchaseRepository(db)
+  const paymentGateway = new FakePaymentGateway()
   return {
     checkDatabase: createDatabaseHealthCheck(db),
     authenticate: (input) => authenticate({ users }, input),
@@ -60,5 +65,6 @@ export const createTestRpcContext = ({
         },
         input,
       ),
+    purchaseCredits: (input) => purchaseCredits({ purchases, paymentGateway }, input),
   }
 }

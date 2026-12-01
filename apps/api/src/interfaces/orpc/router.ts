@@ -21,6 +21,19 @@ export const router = orpc.router({
       context.getBalance({ userId: context.userId }),
     ),
   },
+  purchases: {
+    create: authedOrpc.purchases.create.handler(async ({ input, context }) => {
+      const idempotencyKey = context.headers.get('idempotency-key')
+      if (idempotencyKey === null) throw new Error('未対応: Idempotency-Key ヘッダーがない')
+      const result = await context.purchaseCredits({
+        ...input,
+        userId: context.userId,
+        idempotencyKey,
+      })
+      if (!result.ok) throw new ORPCError('INTERNAL_SERVER_ERROR', { cause: result.error })
+      return result.value
+    }),
+  },
   messages: {
     send: authedOrpc.messages.send.handler(async function* ({ input, context, errors }) {
       const events = context.sendMessage({ ...input, userId: context.userId })

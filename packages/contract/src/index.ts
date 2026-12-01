@@ -22,6 +22,13 @@ export const contract = {
     // 残高（クレジット）。その月の分が未付与なら、付与してから返す
     get: oc.output(z.object({ balance: z.number().int() })),
   },
+  purchases: {
+    // クレジットのパックを購入する。Idempotency-Key ヘッダー（UUID）が必須で、同じキーの再送には同じ購入を返す。
+    // 返す checkoutUrl（Stripe Checkout）へユーザーを送り、決済の完了は Webhook で受け取る
+    create: oc
+      .input(z.object({ packId: z.enum(['small', 'large']) }))
+      .output(z.object({ purchaseId: z.uuid(), checkoutUrl: z.url() })),
+  },
   messages: {
     // 応答はイベントイテレータでストリームする（delta を 0 回以上 → 最後に done）
     send: oc
