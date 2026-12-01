@@ -159,4 +159,35 @@ describe('クレジットの購入（purchaseCredits）', () => {
       }),
     ])
   })
+
+  it('Checkout Session の作成中は 購入がコミット済みで他の接続から見える（Stripe 呼び出しを DB Tx の外で行う）', async () => {
+    const userId = await createUser('alice')
+    // Stripe の応答を待つ間に、別の接続から購入行が見えるかを確かめる
+    const otherDb = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+    const fake = new FakePaymentGateway()
+    let visibleDuringCheckout: unknown[] = []
+    const gateway: PaymentGateway = {
+      createCheckoutSession: async (request) => {
+        visibleDuringCheckout = await otherDb.select().from(purchases)
+        return fake.createCheckoutSession(request)
+      },
+    }
+
+    try {
+      unwrap(
+        await purchase(gateway, {
+          userId,
+          idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+          packId: 'small',
+        }),
+      )
+    } finally {
+      await otherDb.$client.end()
+    }
+
+    // Tx の中で Stripe を呼ぶと、応答を待つ間（タイムアウトなら数十秒）接続とロックを握ったままになる
+    expect(visibleDuringCheckout).toEqual([
+      expect.objectContaining({ status: 'pending', checkoutSessionId: null }),
+    ])
+  })
 })
