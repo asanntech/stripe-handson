@@ -155,6 +155,13 @@
       "when": 1796091623087,
       "tag": "0021_add_settlement_to_credit_ledger_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796094377624,
+      "tag": "0022_create_purchases",
+      "breakpoints": true
     }
   ]
 }

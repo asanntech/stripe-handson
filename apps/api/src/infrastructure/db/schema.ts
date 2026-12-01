@@ -223,3 +223,23 @@ export const creditLedgerEntries = pgTable(
     ),
   ],
 )
+
+// 購入の状態。pending: 未決済（Checkout Session の作成前後。支払済み・返金などは使う章で足す）
+export const purchaseStatus = pgEnum('purchase_status', ['pending'])
+
+// 購入。決済の正本は Stripe で、これはその写し（plan.md「目的」）。
+// Checkout Session を作る前に作り、purchase.id を Stripe 側の Idempotency-Key にする
+export const purchases = pgTable('purchases', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id),
+  // 購入 API の Idempotency-Key ヘッダー（再送で購入を作り直さないため）
+  idempotencyKey: uuid().notNull(),
+  status: purchaseStatus().notNull(),
+  // 購入時点のパック・クレジット数・金額（パックの定義が変わっても、この購入の内容は変えない）
+  packId: text().notNull(),
+  credits: integer().notNull(),
+  amountJpy: integer().notNull(),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+})
