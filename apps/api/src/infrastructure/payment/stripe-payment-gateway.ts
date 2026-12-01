@@ -11,7 +11,7 @@ import type {
 export type CheckoutRedirectUrls = { successUrl: string; cancelUrl: string }
 
 // Stripe Checkout（一括払い）でクレジットのパックを売る。
-// 実 API への接続が要るため自動テストはしない（テストモードのキーで手動確認する。振る舞いは FakePaymentGateway で検証する）
+// 実 API への接続はテストモードのキーで手動確認する。リクエストの内容とエラーの振り分けは、SDK の fetch を差し替えたテストで確かめる（stripe-payment-gateway.test.ts）
 export class StripePaymentGateway implements PaymentGateway {
   constructor(
     private readonly stripe: Stripe,
