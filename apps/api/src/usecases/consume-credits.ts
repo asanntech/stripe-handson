@@ -18,9 +18,7 @@ export const consumeCredits = async (
   const { balance } = await creditBalances.findOrCreateForUpdate(userId)
   const grants = await creditGrants.findActive({ userId, at })
   const remainingOf = new Map(grants.map((grant) => [grant.grantId, grant.remaining]))
-  // 付与の残量で足りなかった分（shortfall）の扱いは第 4 章（超過ポリシー）。ここでは引き当てた分だけ引く
-  const { allocations } = allocateConsumption(grants, credits)
-  let consumed = 0
+  const { allocations, shortfall } = allocateConsumption(grants, credits)
   for (const { grantId, amount } of allocations) {
     await creditGrants.updateRemaining({
       grantId,
@@ -32,7 +30,15 @@ export const consumeCredits = async (
       amount: -amount,
       creditGrantId: grantId,
     })
-    consumed += amount
   }
-  await creditBalances.updateBalance({ userId, balance: balance - consumed })
+  // 付与の残量で足りなかった分は、未精算（付与なし）として残高をマイナスにする（未精算。次回の付与・購入で相殺する）
+  if (shortfall > 0) {
+    await creditLedger.record({
+      userId,
+      type: 'overdraft',
+      amount: -shortfall,
+      creditGrantId: null,
+    })
+  }
+  await creditBalances.updateBalance({ userId, balance: balance - credits })
 }

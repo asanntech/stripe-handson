@@ -130,4 +130,42 @@ describe('クレジットの消費（consumeCredits）', () => {
       expect.objectContaining({ type: 'consumption', amount: -18, creditGrantId: purchase.id }),
     ])
   })
+
+  it('消費が付与の残量の合計を超えたとき 付与は 0 まで引かれ 残高はマイナス（未精算）になり 台帳に付与なしの未精算（overdraft）が記録される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [free] = await db
+      .insert(creditGrants)
+      .values({
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 10,
+        grantMonth: '2026-11-01',
+        expiresAt: new Date('2026-11-30T15:00:00Z'),
+      })
+      .returning()
+    if (!free) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 10 })
+
+    await consumeCredits(repositories, {
+      userId: alice.id,
+      credits: 18,
+      at: new Date('2026-11-15T00:00:00Z'),
+    })
+
+    // 付与の残量 10 を使い切り、足りない 8 は未精算（残高 −8。次回の付与・購入で相殺する）
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: free.id, remaining: 0 }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: -8 }),
+    ])
+    expect(
+      await db.select().from(creditLedgerEntries).orderBy(asc(creditLedgerEntries.amount)),
+    ).toEqual([
+      expect.objectContaining({ type: 'consumption', amount: -10, creditGrantId: free.id }),
+      expect.objectContaining({ type: 'overdraft', amount: -8, creditGrantId: null }),
+    ])
+  })
 })

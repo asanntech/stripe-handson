@@ -120,6 +120,13 @@
       "when": 1796029366542,
       "tag": "0016_add_overdraft_limit_check",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796084272076,
+      "tag": "0017_add_overdraft_to_credit_ledger_entries",
+      "breakpoints": true
     }
   ]
 }

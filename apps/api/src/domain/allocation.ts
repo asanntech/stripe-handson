@@ -6,7 +6,7 @@ export type Allocation = { grantId: string; amount: number }
 
 export type AllocationResult = {
   allocations: Allocation[]
-  // 付与の残量の合計で足りなかった量（扱いは第 4 章の超過ポリシー）
+  // 付与の残量の合計で足りなかった量（呼び出し側が未精算・切り捨てとして扱う）
   shortfall: number
 }
 
