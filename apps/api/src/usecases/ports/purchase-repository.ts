@@ -1,4 +1,5 @@
 import type { Result } from '@/domain/result'
+import type { CheckoutSession } from './payment-gateway'
 
 // 購入時点のパック・クレジット数・金額（パックの定義が変わっても、購入の内容は変えない）
 export type NewPurchase = {
@@ -8,9 +9,6 @@ export type NewPurchase = {
   credits: number
   amountJpy: number
 }
-
-// 購入に紐づけた Stripe の Checkout Session
-export type CheckoutSession = { id: string; url: string }
 
 // 再送の判定に使う、保存済みの購入（Checkout Session は作成前やタイムアウトで未保存なら null）
 export type StoredPurchase = {
