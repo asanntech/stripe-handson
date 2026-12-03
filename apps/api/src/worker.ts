@@ -39,8 +39,14 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 console.log(`Stripe event worker started (poll every ${POLL_INTERVAL_MS}ms)`)
 while (!shutdown.signal.aborted) {
-  const { processed } = await drainStripeEvents(deps, { signal: shutdown.signal })
-  if (processed > 0) console.log(`processed ${processed} stripe event(s)`)
+  // 想定外の例外（DB の一時的な接続断など）でワーカーを落とさず、ログに出して次の回に再開する。
+  // イベントごとの失敗は受信箱に記録されるので、ここに来るのは取得や失敗の記録そのものが失敗したときだけ
+  try {
+    const { processed } = await drainStripeEvents(deps, { signal: shutdown.signal })
+    if (processed > 0) console.log(`processed ${processed} stripe event(s)`)
+  } catch (error) {
+    console.error('[worker.stripe-events]', error)
+  }
   await setTimeout(POLL_INTERVAL_MS, undefined, { signal: shutdown.signal }).catch(() => {})
 }
 await db.$client.end()
