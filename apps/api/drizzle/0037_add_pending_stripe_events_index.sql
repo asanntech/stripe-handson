@@ -1,0 +1,1 @@
+CREATE INDEX "stripe_events_pending_idx" ON "stripe_events" USING btree ("created_at","id") WHERE "stripe_events"."status" = 'pending';

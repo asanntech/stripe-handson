@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import {
   check,
   date,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -300,5 +301,10 @@ export const stripeEvents = pgTable(
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   // Stripe は同じイベントを再送する（200 を受け取れなかったときなど）。1 イベント 1 行にして二重処理を防ぐ
-  (t) => [unique('stripe_events_event_id_unique').on(t.eventId)],
+  (t) => [
+    unique('stripe_events_event_id_unique').on(t.eventId),
+    // ワーカーが未処理を受信順に取得するための部分インデックス。処理済み・隔離は対象外なので、
+    // イベントが溜まっても未処理の分だけの大きさに収まる
+    index('stripe_events_pending_idx').on(t.createdAt, t.id).where(sql`${t.status} = 'pending'`),
+  ],
 )
