@@ -3,6 +3,7 @@ import {
   check,
   date,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -258,3 +259,18 @@ export const purchases = pgTable(
     ),
   ],
 )
+
+// 受信箱のイベントの状態。pending: 未処理（処理済み・隔離は使うときに足す）
+export const stripeEventStatus = pgEnum('stripe_event_status', ['pending'])
+
+// Webhook の受信箱。受信では署名を検証して保存するだけにし、業務処理はワーカーが行う（plan.md「Webhook 受信箱」）
+export const stripeEvents = pgTable('stripe_events', {
+  id: uuid().primaryKey().defaultRandom(),
+  // Stripe のイベント ID（evt_...）
+  eventId: text().notNull(),
+  type: text().notNull(),
+  // イベント本体（Stripe から届いたまま。処理時に種類ごとに必要な値を取り出す）
+  payload: jsonb().notNull(),
+  status: stripeEventStatus().notNull(),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+})
