@@ -4,6 +4,7 @@ import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-re
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { CreditLedgerRepository } from '@/usecases/ports/credit-ledger-repository'
 import { expireOverdueGrants } from './expire-overdue-grants'
+import { recordSettlement } from './record-settlement'
 
 // 月次の無償付与の額（plan.md「月次付与と失効」）
 const MONTHLY_FREE_CREDITS = 100
@@ -42,21 +43,7 @@ export const grantMonthlyCredits = async (
       amount: MONTHLY_FREE_CREDITS,
       creditGrantId: grant.id,
     })
-    // 相殺した分は台帳に 2 行で記録する（付与を指す行の合計 = 付与の残量、全行の合計 = 残高を保つ）
-    if (settled > 0) {
-      await creditLedger.record({
-        userId,
-        type: 'settlement',
-        amount: -settled,
-        creditGrantId: grant.id,
-      })
-      await creditLedger.record({
-        userId,
-        type: 'overdraft_settled',
-        amount: settled,
-        creditGrantId: null,
-      })
-    }
+    await recordSettlement(creditLedger, { userId, creditGrantId: grant.id, settled })
     newBalance += MONTHLY_FREE_CREDITS
   }
 

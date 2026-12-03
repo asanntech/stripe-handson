@@ -156,4 +156,34 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
       expect.objectContaining({ userId: purchase.userId, balance: 500 }),
     ])
   })
+
+  it('残高がマイナス（未精算）のときに購入を処理したとき 未精算分を購入の付与の残量から相殺し、台帳に相殺と未精算の解消を記録する', async () => {
+    const purchase = await createPendingPurchase()
+    // 未精算 12 クレジット（付与の残量で足りずに残高をマイナスにした消費のあと）
+    await db.insert(creditBalances).values({ userId: purchase.userId, balance: -12 })
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_1', purchase.id))
+
+    expect(await processNext()).toBe('processed')
+
+    // 残高はすでにマイナスで引いてあるので、付与の残量だけを減らして残高と一致させる
+    const [grant] = await db.select().from(creditGrants)
+    expect(grant).toEqual(expect.objectContaining({ amount: 500, remaining: 488 }))
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount, creditGrantId }) => ({
+        type,
+        amount,
+        creditGrantId,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { type: 'purchase', amount: 500, creditGrantId: grant?.id },
+        { type: 'settlement', amount: -12, creditGrantId: grant?.id },
+        { type: 'overdraft_settled', amount: 12, creditGrantId: null },
+      ]),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(3)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: 488 }),
+    ])
+  })
 })
