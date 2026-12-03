@@ -9,6 +9,7 @@ import { createStripeEventInboxRepository } from './infrastructure/db/stripe-eve
 import { createTransactionManager } from './infrastructure/db/transaction-manager'
 import { createStripe } from './infrastructure/payment/setup'
 import { StripeWebhookVerifier } from './infrastructure/payment/stripe-webhook'
+import { logServerError } from './interfaces/log-server-error'
 import { drainStripeEvents } from './usecases/drain-stripe-events'
 
 // Webhook 受信箱のワーカーのエントリーポイント兼コンポジションルート（API サーバーとは別プロセス。plan.md「Webhook 受信箱」）。
@@ -45,7 +46,7 @@ while (!shutdown.signal.aborted) {
     const { processed } = await drainStripeEvents(deps, { signal: shutdown.signal })
     if (processed > 0) console.log(`processed ${processed} stripe event(s)`)
   } catch (error) {
-    console.error('[worker.stripe-events]', error)
+    logServerError(error, ['worker', 'stripe-events'])
   }
   await setTimeout(POLL_INTERVAL_MS, undefined, { signal: shutdown.signal }).catch(() => {})
 }

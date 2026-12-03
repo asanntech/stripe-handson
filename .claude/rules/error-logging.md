@@ -22,6 +22,7 @@ logger を導入するまでは `console.error` を使う。ログを出す場�
   - oRPC の procedure では、`apps/api/src/interfaces/orpc/log-server-error.ts` の `logServerErrorInterceptor` を、`apps/api/src/interfaces/hono/app.ts` で oRPC の `RPCHandler` の `clientInterceptors` に登録している。ハンドラーが値を返すまでの例外に加え、イベントイテレータ（ストリーミング）を返す procedure では `mapEventIterator` でストリームを包み、返したあとに起きた例外も拾う
   - `interceptors` ではなく `clientInterceptors` に登録する。`interceptors` はリクエストの解析エラー（壊れた JSON の `SyntaxError` など、oRPC が 400 にするもの）まで生の例外のまま拾い、5xx と誤判定するため
 - Hono の素のルート（Stripe Webhook など）でも、5xx のログは同じ `logServerError` を通す。ルートのハンドラーで想定外の例外を catch して `logServerError` を呼び、500 を返す（`apps/api/src/interfaces/hono/app.ts`）
+- HTTP 以外の入口（Webhook 受信箱のワーカー `apps/api/src/worker.ts` など）でも、想定外の例外は同じ `logServerError` で出す。名前は入口とその処理にする（例: `[worker.stripe-events]`）
 
 ## 未対応
 
