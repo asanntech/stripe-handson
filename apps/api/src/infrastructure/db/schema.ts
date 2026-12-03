@@ -260,8 +260,8 @@ export const purchases = pgTable(
   ],
 )
 
-// 受信箱のイベントの状態。pending: 未処理（処理済み・隔離は使うときに足す）
-export const stripeEventStatus = pgEnum('stripe_event_status', ['pending'])
+// 受信箱のイベントの状態。pending: 未処理 / processed: 処理済み（処理対象外の種類も含む）（隔離は使うときに足す）
+export const stripeEventStatus = pgEnum('stripe_event_status', ['pending', 'processed'])
 
 // Webhook の受信箱。受信では署名を検証して保存するだけにし、業務処理はワーカーが行う（plan.md「Webhook 受信箱」）
 export const stripeEvents = pgTable(
@@ -274,6 +274,8 @@ export const stripeEvents = pgTable(
     // イベント本体（Stripe から届いたまま。処理時に種類ごとに必要な値を取り出す）
     payload: jsonb().notNull(),
     status: stripeEventStatus().notNull(),
+    // 処理済みにした日時。未処理なら null
+    processedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   // Stripe は同じイベントを再送する（200 を受け取れなかったときなど）。1 イベント 1 行にして二重処理を防ぐ
