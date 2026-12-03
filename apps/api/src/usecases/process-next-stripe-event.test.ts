@@ -1,4 +1,6 @@
+import { type Barrier, createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
+import { waitUntilAnyWaitingForLock } from '@test/helpers/lock'
 import Stripe from 'stripe'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
@@ -18,6 +20,7 @@ import {
 import { createStripeEventInboxRepository } from '@/infrastructure/db/stripe-event-inbox-repository'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { StripeWebhookVerifier } from '@/infrastructure/payment/stripe-webhook'
+import type { PurchaseRepository } from '@/usecases/ports/purchase-repository'
 import { processNextStripeEvent } from './process-next-stripe-event'
 
 describe('受信箱のイベントの処理（processNextStripeEvent）', () => {
@@ -25,19 +28,35 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
 
   // 依存は本物のリポジトリ（実 PostgreSQL）を渡す（.claude/rules/testing.md）
   // イベント本体の読み替えは通信しないので実物を使う（署名の検証はしない）
-  const processNext = () =>
+  // pause を渡すと、購入を支払済みにする直前（イベントの行をロックしたあと）で止まる（競合テスト用）
+  const processNext = (pause?: { claimed: Barrier; release: Barrier }) =>
     processNextStripeEvent({
       stripeWebhook: new StripeWebhookVerifier(new Stripe('sk_test_dummy'), {
         secret: 'whsec_test_secret',
       }),
       tx: createTransactionManager(db, (t) => ({
         stripeEvents: createStripeEventInboxRepository(t),
-        purchases: createPurchaseRepository(t),
+        purchases: pausedBeforeMarkPaid(createPurchaseRepository(t), pause),
         creditBalances: createCreditBalanceRepository(t),
         creditGrants: createCreditGrantRepository(t),
         creditLedger: createCreditLedgerRepository(t),
       })),
     })
+
+  const pausedBeforeMarkPaid = (
+    repository: PurchaseRepository,
+    pause?: { claimed: Barrier; release: Barrier },
+  ): PurchaseRepository =>
+    pause === undefined
+      ? repository
+      : {
+          ...repository,
+          markPaid: async (purchaseId) => {
+            pause.claimed.open()
+            await pause.release.wait()
+            return repository.markPaid(purchaseId)
+          },
+        }
 
   const createPendingPurchase = async () => {
     const [user] = await db.insert(users).values({ name: 'alice' }).returning()
@@ -245,5 +264,59 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
     ])
     // 隔離したイベントは取り直さない（直らない失敗でワーカーが同じイベントを処理し続けない）
     expect(await processNext()).toBe('empty')
+  })
+
+  // B がロック待ちに入ったら 'blocked' になる（SKIP LOCKED なら待たずに結果を返す）
+  const resultOrBlocked = (b: Promise<string>) =>
+    Promise.race([b, waitUntilAnyWaitingForLock(db, { timeoutMs: 1_000 }).then(() => 'blocked')])
+
+  it('バリアで A がイベントを処理中（行ロック中）に B が処理したとき B はその行を待たずに飛ばし、次の未処理を処理する', async () => {
+    const purchase = await createPendingPurchase()
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_1', purchase.id))
+    await db.insert(stripeEvents).values({
+      eventId: 'evt_test_2',
+      type: 'customer.created',
+      payload: { id: 'evt_test_2', type: 'customer.created' },
+      status: 'pending',
+    })
+    const pause = { claimed: createBarrier(), release: createBarrier() }
+
+    // A: 先に受信した evt_test_1 をロックしたまま止まる
+    const a = processNext(pause)
+    await pause.claimed.wait()
+    // B: evt_test_1 を飛ばして evt_test_2 を処理する
+    const b = processNext()
+    try {
+      expect(await resultOrBlocked(b)).toBe('processed')
+      expect(
+        (await db.select().from(stripeEvents)).map(({ eventId, status }) => ({ eventId, status })),
+      ).toEqual(
+        expect.arrayContaining([
+          { eventId: 'evt_test_1', status: 'pending' },
+          { eventId: 'evt_test_2', status: 'processed' },
+        ]),
+      )
+    } finally {
+      pause.release.open()
+      await Promise.allSettled([a, b])
+    }
+    expect(await a).toBe('processed')
+  })
+
+  it('バリアで A がイベントを処理中（行ロック中）に B が処理したとき 他に未処理がなければ B は待たずに「処理なし」を返す', async () => {
+    const purchase = await createPendingPurchase()
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_1', purchase.id))
+    const pause = { claimed: createBarrier(), release: createBarrier() }
+
+    const a = processNext(pause)
+    await pause.claimed.wait()
+    const b = processNext()
+    try {
+      expect(await resultOrBlocked(b)).toBe('empty')
+    } finally {
+      pause.release.open()
+      await Promise.allSettled([a, b])
+    }
+    expect(await a).toBe('processed')
   })
 })

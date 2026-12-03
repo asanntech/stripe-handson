@@ -12,7 +12,7 @@ export const createStripeEventInboxRepository = (db: DbExecutor): StripeEventInb
       .onConflictDoNothing({ target: stripeEvents.eventId })
   },
 
-  findNextPendingForUpdate: async () => {
+  findNextPendingForUpdateSkipLocked: async () => {
     const [row] = await db
       .select({
         id: stripeEvents.id,
@@ -24,7 +24,8 @@ export const createStripeEventInboxRepository = (db: DbExecutor): StripeEventInb
       .where(eq(stripeEvents.status, 'pending'))
       .orderBy(asc(stripeEvents.createdAt), asc(stripeEvents.id))
       .limit(1)
-      .for('update')
+      // ほかのワーカーが処理中（ロック中）の行は待たずに飛ばし、次の未処理を取る
+      .for('update', { skipLocked: true })
     return row ?? null
   },
 

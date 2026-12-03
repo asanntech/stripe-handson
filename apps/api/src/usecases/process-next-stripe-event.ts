@@ -48,7 +48,7 @@ const processInTransaction = async (
   onClaimed: (id: string) => void,
 ): Promise<'processed' | 'empty'> => {
   const result = await deps.tx.run(async ({ stripeEvents, purchases, ...grantRepos }) => {
-    const event = await stripeEvents.findNextPendingForUpdate()
+    const event = await stripeEvents.findNextPendingForUpdateSkipLocked()
     if (event === null) return ok('empty' as const)
     onClaimed(event.id)
     const paymentEvent = deps.stripeWebhook.toPaymentEvent(event)
