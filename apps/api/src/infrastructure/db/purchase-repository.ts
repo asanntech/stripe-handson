@@ -42,12 +42,19 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
   },
 
   markPaid: async (purchaseId) => {
+    // 未決済のときだけ更新する（条件付き UPDATE）。同じ購入の完了が 2 回届いても、更新できるのは 1 回だけ
     const [row] = await db
       .update(purchases)
       .set({ status: 'paid' })
-      .where(eq(purchases.id, purchaseId))
+      .where(and(eq(purchases.id, purchaseId), eq(purchases.status, 'pending')))
       .returning({ userId: purchases.userId, credits: purchases.credits })
-    if (!row) throw new Error(`購入 ${purchaseId} が見つかりません`)
-    return row
+    if (row) return row
+    // 更新できなかったのは、支払済みだったか、購入がないか（行がないのは想定外なので例外にする）
+    const [existing] = await db
+      .select({ id: purchases.id })
+      .from(purchases)
+      .where(eq(purchases.id, purchaseId))
+    if (!existing) throw new Error(`購入 ${purchaseId} が見つかりません`)
+    return null
   },
 })

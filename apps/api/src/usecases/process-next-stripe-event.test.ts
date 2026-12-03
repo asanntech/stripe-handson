@@ -186,4 +186,23 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
       expect.objectContaining({ userId: purchase.userId, balance: 488 }),
     ])
   })
+
+  it('すでに「支払済み」の購入の完了イベント（event_id 違い）を処理したとき 二重に付与せず「処理済み」にする', async () => {
+    const purchase = await createPendingPurchase()
+    // 同じセッションの完了が別のイベントとして 2 回届いた（event_id が違うので受信箱の UNIQUE では止まらない）
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_1', purchase.id))
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_2', purchase.id))
+
+    expect(await processNext()).toBe('processed')
+    expect(await processNext()).toBe('processed')
+
+    expect(await db.select().from(creditGrants)).toHaveLength(1)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: 500 }),
+    ])
+    expect(await db.select().from(stripeEvents)).toEqual([
+      expect.objectContaining({ eventId: 'evt_test_1', status: 'processed' }),
+      expect.objectContaining({ eventId: 'evt_test_2', status: 'processed' }),
+    ])
+  })
 })

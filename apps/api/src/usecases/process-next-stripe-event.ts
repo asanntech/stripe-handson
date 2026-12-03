@@ -23,8 +23,9 @@ export const processNextStripeEvent = async (deps: Deps): Promise<'processed' | 
     switch (paymentEvent.type) {
       case 'checkout_completed': {
         const { purchaseId } = paymentEvent
-        const { userId, credits } = await purchases.markPaid(purchaseId)
-        await grantPurchasedCredits(grantRepos, { userId, purchaseId, credits })
+        const paid = await purchases.markPaid(purchaseId)
+        // null なら支払済みで付与も済んでいるので、二重に付与しない
+        if (paid !== null) await grantPurchasedCredits(grantRepos, { ...paid, purchaseId })
         break
       }
       // 処理対象外の種類は、何もせず処理済みにする（未処理のまま残すと、毎回取り直してしまう）
