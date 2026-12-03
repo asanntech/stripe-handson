@@ -232,6 +232,13 @@
       "when": 1796265809811,
       "tag": "0032_add_unique_purchase_grant",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796266369125,
+      "tag": "0033_add_purchase_grant_check",
+      "breakpoints": true
     }
   ]
 }

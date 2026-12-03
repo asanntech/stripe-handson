@@ -161,6 +161,11 @@ export const creditGrants = pgTable(
       sql`${t.remaining} >= 0 AND ${t.remaining} <= ${t.amount}`,
     ),
     // 無償付与は付与月と失効日時を必ず持つ（付与月がないと月 1 回のユニーク制約が効かず、失効日時がないと失効しない）
+    // 購入分の付与だけが購入を指し、必ず指す（指さないと、どの購入の付与か追えず UNIQUE (purchase_id) も効かない）
+    check(
+      'credit_grants_purchase_has_purchase',
+      sql`(${t.source} = 'purchase') = (${t.purchaseId} IS NOT NULL)`,
+    ),
     check(
       'credit_grants_monthly_free_has_period',
       sql`${t.source} <> 'monthly_free' OR (${t.grantMonth} IS NOT NULL AND ${t.expiresAt} IS NOT NULL)`,
