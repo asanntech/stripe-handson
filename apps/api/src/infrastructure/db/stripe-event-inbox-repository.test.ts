@@ -42,3 +42,32 @@ describe('StripeEventInbox: 未処理の取得の実行計画', () => {
     expect(plan).toContain('stripe_events_pending_idx')
   })
 })
+
+describe('StripeEventInbox: 失敗の記録と隔離', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('ほかのワーカーが処理済みにしたイベントの失敗を記録・隔離しようとしたとき 何も変えず、記録は null を返す', async () => {
+    // 失敗した Tx のロールバックから失敗の記録までの間に、ほかのワーカーが同じイベントを処理し終えた
+    const [event] = await db
+      .insert(stripeEvents)
+      .values({ eventId: 'evt_test_1', type: 'x', payload: {}, status: 'processed', attempts: 4 })
+      .returning()
+    if (!event) throw new Error('準備: stripe_events の INSERT が行を返しませんでした')
+    const inbox = createStripeEventInboxRepository(db)
+
+    expect(await inbox.recordFailure({ id: event.id, error: 'Error: 一時的な障害' })).toBeNull()
+    await inbox.quarantine(event.id)
+
+    expect(await db.select().from(stripeEvents)).toEqual([
+      expect.objectContaining({ status: 'processed', attempts: 4, lastError: null }),
+    ])
+  })
+})

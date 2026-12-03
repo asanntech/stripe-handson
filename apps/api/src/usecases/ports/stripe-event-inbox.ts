@@ -12,8 +12,9 @@ export interface StripeEventInbox {
   // ほかのワーカーがロック中の行は待たずに飛ばすので、複数のワーカーが別々のイベントを並行して処理できる）
   findNextPendingForUpdateSkipLocked(): Promise<PendingStripeEvent | null>
   markProcessed(id: string): Promise<void>
-  // 処理の失敗を記録し（試行回数を 1 増やし、最後のエラーを残す）、増やしたあとの試行回数を返す。状態は変えない
-  recordFailure(failure: { id: string; error: string }): Promise<{ attempts: number }>
-  // 「隔離」にする（ワーカーはもう取得しない）
+  // 処理の失敗を記録し（試行回数を 1 増やし、最後のエラーを残す）、増やしたあとの試行回数を返す。状態は変えない。
+  // 未処理でなければ（ほかのワーカーが処理し終えていたら）何もせず null を返す
+  recordFailure(failure: { id: string; error: string }): Promise<{ attempts: number } | null>
+  // 未処理のイベントを「隔離」にする（ワーカーはもう取得しない）。未処理でなければ何もしない
   quarantine(id: string): Promise<void>
 }

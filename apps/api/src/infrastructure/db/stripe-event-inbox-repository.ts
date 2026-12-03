@@ -1,4 +1,4 @@
-import { asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import type { StripeEventInbox } from '@/usecases/ports/stripe-event-inbox'
 import type { DbExecutor } from './client'
 import { stripeEvents } from './schema'
@@ -41,13 +41,17 @@ export const createStripeEventInboxRepository = (db: DbExecutor): StripeEventInb
       .update(stripeEvents)
       // 読んだ値に足して書き戻さず、DB 上で加算する（同じイベントの失敗が同時に記録されても数え漏らさない）
       .set({ attempts: sql`${stripeEvents.attempts} + 1`, lastError: error })
-      .where(eq(stripeEvents.id, id))
+      // 未処理のときだけ。ロールバックから記録までの間に、ほかのワーカーが処理し終えていることがある
+      .where(and(eq(stripeEvents.id, id), eq(stripeEvents.status, 'pending')))
       .returning({ attempts: stripeEvents.attempts })
-    if (!row) throw new Error(`受信箱のイベント ${id} が見つかりません`)
-    return row
+    return row ?? null
   },
 
   quarantine: async (id) => {
-    await db.update(stripeEvents).set({ status: 'quarantined' }).where(eq(stripeEvents.id, id))
+    await db
+      .update(stripeEvents)
+      .set({ status: 'quarantined' })
+      // 未処理のときだけ（処理済みのイベントを隔離で上書きすると、手動の再処理で二重に処理される）
+      .where(and(eq(stripeEvents.id, id), eq(stripeEvents.status, 'pending')))
   },
 })

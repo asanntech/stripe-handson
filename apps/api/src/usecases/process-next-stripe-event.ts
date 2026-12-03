@@ -34,8 +34,11 @@ export const processNextStripeEvent = async (
     // コールバックの中の代入は TypeScript の絞り込みに反映されないため、型を付けた定数に移す
     const id: string = claimedId
     const result = await deps.tx.run(async ({ stripeEvents }) => {
-      const { attempts } = await stripeEvents.recordFailure({ id, error: String(error) })
-      if (attempts >= MAX_STRIPE_EVENT_ATTEMPTS) await stripeEvents.quarantine(id)
+      const failure = await stripeEvents.recordFailure({ id, error: String(error) })
+      // null なら、ほかのワーカーが処理し終えていたので何もしない
+      if (failure !== null && failure.attempts >= MAX_STRIPE_EVENT_ATTEMPTS) {
+        await stripeEvents.quarantine(id)
+      }
       return ok(undefined)
     })
     if (!result.ok) throw new Error('失敗の記録は Err を返さないはず', { cause: result.error })
