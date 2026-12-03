@@ -65,7 +65,7 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
       })),
     )
 
-    expect(await drain()).toEqual({ processed: 3 })
+    expect(await drain()).toEqual({ processed: 3, quarantined: 0 })
 
     expect((await db.select().from(stripeEvents)).map(({ status }) => status)).toEqual([
       'processed',
@@ -104,7 +104,7 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
     ])
 
     // 失敗したイベントを間を置かずに取り直さない（続けると、一時的な障害でもすぐ上限に達して隔離される）
-    expect(await drain()).toEqual({ processed: 0 })
+    expect(await drain()).toEqual({ processed: 0, quarantined: 0 })
 
     expect(
       (await db.select().from(stripeEvents)).map(({ eventId, status, attempts }) => ({
@@ -135,6 +135,7 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
 
     expect(await drain({ signal: shutdown.signal, onProcess: () => shutdown.abort() })).toEqual({
       processed: 1,
+      quarantined: 0,
     })
 
     expect(
@@ -146,5 +147,28 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
         { eventId: 'evt_test_3', status: 'pending' },
       ]),
     )
+  })
+
+  it('失敗が上限に達してイベントを隔離したとき 隔離した件数を返す（ワーカーがログに出して気づけるようにする）', async () => {
+    // すでに 4 回失敗している、存在しない購入を指すイベント
+    await db.insert(stripeEvents).values({
+      eventId: 'evt_test_1',
+      type: 'checkout.session.completed',
+      payload: {
+        id: 'evt_test_1',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_test_1',
+            client_reference_id: '00000000-0000-4000-8000-0000000000ff',
+            payment_status: 'paid',
+          },
+        },
+      },
+      status: 'pending',
+      attempts: 4,
+    })
+
+    expect(await drain()).toEqual({ processed: 0, quarantined: 1 })
   })
 })

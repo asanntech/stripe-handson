@@ -43,8 +43,17 @@ while (!shutdown.signal.aborted) {
   // 想定外の例外（DB の一時的な接続断など）でワーカーを落とさず、ログに出して次の回に再開する。
   // イベントごとの失敗は受信箱に記録されるので、ここに来るのは取得や失敗の記録そのものが失敗したときだけ
   try {
-    const { processed } = await drainStripeEvents(deps, { signal: shutdown.signal })
+    const { processed, quarantined } = await drainStripeEvents(deps, { signal: shutdown.signal })
     if (processed > 0) console.log(`processed ${processed} stripe event(s)`)
+    // 隔離は人が原因を調べるまで処理が止まる状態なので、気づけるようにログに出す（原因は stripe_events.last_error）
+    if (quarantined > 0) {
+      logServerError(
+        new Error(
+          `${quarantined} 件の Stripe イベントを隔離しました（stripe_events.status = 'quarantined'）`,
+        ),
+        ['worker', 'stripe-events'],
+      )
+    }
   } catch (error) {
     logServerError(error, ['worker', 'stripe-events'])
   }

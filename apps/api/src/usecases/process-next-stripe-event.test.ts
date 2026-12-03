@@ -249,7 +249,7 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
     expect(await db.select().from(creditGrants)).toEqual([])
   })
 
-  it('5 回目の失敗のとき イベントを「隔離」にして、以降の処理で取得しない', async () => {
+  it('5 回目の失敗のとき イベントを「隔離」にして「隔離した」を返し、以降の処理で取得しない', async () => {
     await createPendingPurchase()
     // すでに 4 回失敗しているイベント
     await db.insert(stripeEvents).values({
@@ -257,7 +257,7 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
       attempts: 4,
     })
 
-    expect(await processNext()).toBe('failed')
+    expect(await processNext()).toBe('quarantined')
 
     expect(await db.select().from(stripeEvents)).toEqual([
       expect.objectContaining({ eventId: 'evt_test_1', status: 'quarantined', attempts: 5 }),

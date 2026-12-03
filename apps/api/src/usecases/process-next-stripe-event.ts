@@ -18,10 +18,11 @@ type Deps = {
 // ワーカーの 1 回分: 未処理のイベントを 1 件取得して処理する。処理と「処理済み」への更新は同じ Tx で行う
 // （途中で落ちたら両方とも戻り、次の回で取り直す）。
 // processed: 1 件処理した / empty: 未処理のイベントがなかった /
-// failed: 処理に失敗した（試行回数を記録して未処理のまま残した。上限に達したら隔離した）
+// failed: 処理に失敗した（試行回数を記録して未処理のまま残した）/
+// quarantined: 処理に失敗し、試行回数が上限に達したので隔離した（人が原因を調べるまで処理が止まるので、入口でログに出す）
 export const processNextStripeEvent = async (
   deps: Deps,
-): Promise<'processed' | 'empty' | 'failed'> => {
+): Promise<'processed' | 'empty' | 'failed' | 'quarantined'> => {
   // 失敗したときに記録する対象。処理の Tx はロールバックされるので、取得したイベントの ID を外に持ち出しておく
   let claimedId: string | null = null
   try {
@@ -38,11 +39,12 @@ export const processNextStripeEvent = async (
       // null なら、ほかのワーカーが処理し終えていたので何もしない
       if (failure !== null && failure.attempts >= MAX_STRIPE_EVENT_ATTEMPTS) {
         await stripeEvents.quarantine(id)
+        return ok('quarantined' as const)
       }
-      return ok(undefined)
+      return ok('failed' as const)
     })
     if (!result.ok) throw new Error('失敗の記録は Err を返さないはず', { cause: result.error })
-    return 'failed'
+    return result.value
   }
 }
 
