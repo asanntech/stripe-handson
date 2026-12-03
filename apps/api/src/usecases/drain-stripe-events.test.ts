@@ -71,6 +71,7 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
             object: {
               id: 'cs_test_1',
               client_reference_id: '00000000-0000-4000-8000-0000000000ff',
+              payment_status: 'paid',
             },
           },
         },

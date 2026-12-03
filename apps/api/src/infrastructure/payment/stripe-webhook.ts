@@ -41,6 +41,13 @@ export class StripeWebhookVerifier implements StripeWebhook {
     if (session.client_reference_id === null) {
       throw new Error(`Checkout Session ${session.id} に購入 ID（client_reference_id）がありません`)
     }
+    // 入金前の完了（コンビニ払いなどの非同期決済）は付与しない。支払い方法はカードに限っているので来ないはずだが、
+    // 来たら例外にしてリトライ・隔離に回し、気づけるようにする（黙って付与すると、入金のないクレジットが残る）
+    if (session.payment_status !== 'paid') {
+      throw new Error(
+        `Checkout Session ${session.id} は支払いが済んでいません（payment_status: ${session.payment_status}）`,
+      )
+    }
     return { type: 'checkout_completed', purchaseId: session.client_reference_id }
   }
 }

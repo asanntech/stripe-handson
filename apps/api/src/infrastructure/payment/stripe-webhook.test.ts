@@ -32,7 +32,9 @@ describe('Stripe Webhook の署名検証（StripeWebhookVerifier）', () => {
       id: 'evt_test_1',
       object: 'event',
       type: 'checkout.session.completed',
-      data: { object: { id: 'cs_test_1', client_reference_id: 'purchase-1' } },
+      data: {
+        object: { id: 'cs_test_1', client_reference_id: 'purchase-1', payment_status: 'paid' },
+      },
     }
 
     expect(verifier.toPaymentEvent({ type: 'checkout.session.completed', payload })).toEqual({
@@ -42,5 +44,21 @@ describe('Stripe Webhook の署名検証（StripeWebhookVerifier）', () => {
     expect(
       verifier.toPaymentEvent({ type: 'customer.created', payload: { type: 'customer.created' } }),
     ).toEqual({ type: 'ignored' })
+  })
+
+  it('支払いが済んでいない checkout.session.completed を読み替えたとき 例外にする（付与させない）', () => {
+    // コンビニ払いなどの非同期決済は、入金前に payment_status: 'unpaid' で完了イベントが届く
+    const payload = {
+      id: 'evt_test_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: { id: 'cs_test_1', client_reference_id: 'purchase-1', payment_status: 'unpaid' },
+      },
+    }
+
+    expect(() => verifier.toPaymentEvent({ type: 'checkout.session.completed', payload })).toThrow(
+      'cs_test_1',
+    )
   })
 })

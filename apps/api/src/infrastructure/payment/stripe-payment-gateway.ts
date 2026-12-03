@@ -28,6 +28,10 @@ export class StripePaymentGateway implements PaymentGateway {
       const session = await this.stripe.checkout.sessions.create(
         {
           mode: 'payment',
+          // 支払い方法はカードだけにする（コンビニ払いなどの非同期決済は、入金前に checkout.session.completed が届くため）。
+          // 指定しないと、ダッシュボードで有効にした支払い方法がそのまま出る。この API バージョンでは payment_method_types がなく、
+          // 有効な支払い方法をこのリストで絞り込む
+          allowed_payment_method_types: ['card'],
           line_items: [
             {
               quantity: 1,
