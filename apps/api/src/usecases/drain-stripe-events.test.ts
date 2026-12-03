@@ -57,4 +57,49 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
       'processed',
     ])
   })
+
+  it('イベントの処理に失敗したとき その回の実行を止め、残りは次の実行で処理する', async () => {
+    // 先に受信した方が、存在しない購入を指していて失敗する
+    await db.insert(stripeEvents).values([
+      {
+        eventId: 'evt_test_1',
+        type: 'checkout.session.completed',
+        payload: {
+          id: 'evt_test_1',
+          type: 'checkout.session.completed',
+          data: {
+            object: {
+              id: 'cs_test_1',
+              client_reference_id: '00000000-0000-4000-8000-0000000000ff',
+            },
+          },
+        },
+        status: 'pending',
+        createdAt: new Date('2026-12-01T00:00:00Z'),
+      },
+      {
+        eventId: 'evt_test_2',
+        type: 'customer.created',
+        payload: { id: 'evt_test_2', type: 'customer.created' },
+        status: 'pending',
+        createdAt: new Date('2026-12-01T00:00:01Z'),
+      },
+    ])
+
+    // 失敗したイベントを間を置かずに取り直さない（続けると、一時的な障害でもすぐ上限に達して隔離される）
+    expect(await drain()).toEqual({ processed: 0 })
+
+    expect(
+      (await db.select().from(stripeEvents)).map(({ eventId, status, attempts }) => ({
+        eventId,
+        status,
+        attempts,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { eventId: 'evt_test_1', status: 'pending', attempts: 1 },
+        { eventId: 'evt_test_2', status: 'pending', attempts: 0 },
+      ]),
+    )
+  })
 })
