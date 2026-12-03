@@ -17,11 +17,11 @@ logger を導入するまでは `console.error` を使う。ログを出す場�
   if (!result.ok) throw errors.SERVICE_UNAVAILABLE({ cause: result.error })
   ```
 
-- **ログは `apps/api/src/interfaces/orpc/log-server-error.ts` の `logServerError` 1 か所で出す。** 形式は `console.error('[procedure 名]', error)`（例: `[messages.send]`）
+- **ログは `apps/api/src/interfaces/log-server-error.ts` の `logServerError` 1 か所で出す。** 形式は `console.error('[procedure 名]', error)`（例: `[messages.send]`）。Hono の素のルートはルート名を使う（例: `[webhooks.stripe]`）
   - `ORPCError` は `status` が 500 以上のときだけ出す。`ORPCError` 以外の例外（バグ）は 500 とみなして出す
-  - 同じファイルの `logServerErrorInterceptor` を、`apps/api/src/interfaces/hono/app.ts` で oRPC の `RPCHandler` の `clientInterceptors` に登録している。ハンドラーが値を返すまでの例外に加え、イベントイテレータ（ストリーミング）を返す procedure では `mapEventIterator` でストリームを包み、返したあとに起きた例外も拾う
+  - oRPC の procedure では、`apps/api/src/interfaces/orpc/log-server-error.ts` の `logServerErrorInterceptor` を、`apps/api/src/interfaces/hono/app.ts` で oRPC の `RPCHandler` の `clientInterceptors` に登録している。ハンドラーが値を返すまでの例外に加え、イベントイテレータ（ストリーミング）を返す procedure では `mapEventIterator` でストリームを包み、返したあとに起きた例外も拾う
   - `interceptors` ではなく `clientInterceptors` に登録する。`interceptors` はリクエストの解析エラー（壊れた JSON の `SyntaxError` など、oRPC が 400 にするもの）まで生の例外のまま拾い、5xx と誤判定するため
-- Hono の素のルート（第 6 章の Stripe Webhook など）を追加するときも、5xx のログは同じ `logServerError` を通す（そのときに `ORPCError` 以外のエラーにも対応させ、`orpc/` の外へ置き場所を見直す）
+- Hono の素のルート（Stripe Webhook など）でも、5xx のログは同じ `logServerError` を通す。ルートのハンドラーで想定外の例外を catch して `logServerError` を呼び、500 を返す（`apps/api/src/interfaces/hono/app.ts`）
 
 ## 未対応
 

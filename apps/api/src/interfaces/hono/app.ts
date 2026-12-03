@@ -1,5 +1,6 @@
 import { RPCHandler } from '@orpc/server/fetch'
 import { Hono } from 'hono'
+import { logServerError } from '@/interfaces/log-server-error'
 import { logServerErrorInterceptor } from '@/interfaces/orpc/log-server-error'
 import { router } from '@/interfaces/orpc/router'
 import type { Bound, RpcContext } from '@/interfaces/orpc/setup'
@@ -18,13 +19,19 @@ export const createHonoApp = ({ receiveStripeEvent, ...context }: AppContext) =>
 
   // Stripe Webhook は oRPC を通さない素のルート（署名は raw body に対して計算されるため、パース前の本文が要る）
   app.post('/webhooks/stripe', async (c) => {
-    const result = await receiveStripeEvent({
-      rawBody: await c.req.text(),
-      signature: c.req.header('stripe-signature') ?? null,
-    })
-    // 想定内のエラーは署名の不正だけ（クライアント起因なので 400。ログには出さない）
-    if (!result.ok) return c.body(null, 400)
-    return c.body(null, 200)
+    try {
+      const result = await receiveStripeEvent({
+        rawBody: await c.req.text(),
+        signature: c.req.header('stripe-signature') ?? null,
+      })
+      // 想定内のエラーは署名の不正だけ（クライアント起因なので 400。ログには出さない）
+      if (!result.ok) return c.body(null, 400)
+      return c.body(null, 200)
+    } catch (error) {
+      // 想定外の例外（DB の接続断など）は 500。Stripe が再送するので、保存できなかったイベントも失われない
+      logServerError(error, ['webhooks', 'stripe'])
+      return c.body(null, 500)
+    }
   })
 
   app.use('/api/*', async (c, next) => {

@@ -63,4 +63,23 @@ describe('Stripe Webhook のルート', () => {
     // 署名の不正はクライアント起因（4xx）なのでログに出さない（.claude/rules/error-logging.md）
     expect(consoleError).not.toHaveBeenCalled()
   })
+
+  it('受信箱への保存で想定外のエラーが起きたとき 500 を返し、原因をログに出す', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const cause = new Error('DB の接続断')
+    const app = createHonoApp({
+      ...createTestAppContext({ db }),
+      receiveStripeEvent: async () => {
+        throw cause
+      },
+    })
+
+    const response = await app.fetch(
+      new Request('http://localhost/webhooks/stripe', { method: 'POST', body: '{}' }),
+    )
+
+    // 5xx なら Stripe が再送するので、保存できなかったイベントも失われない
+    expect(response.status).toBe(500)
+    expect(consoleError).toHaveBeenCalledWith('[webhooks.stripe]', cause)
+  })
 })
