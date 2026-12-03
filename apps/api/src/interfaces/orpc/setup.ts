@@ -22,7 +22,9 @@ export type RpcContext = {
 
 // ユースケースの関数の型から第 1 引数（deps）を除いた、依存を束ねたあとの型。
 // 入出力の型はユースケース側の定義を正とし、ここで書き直さない
-type Bound<F> = F extends (deps: never, ...args: infer A) => infer R ? (...args: A) => R : never
+export type Bound<F> = F extends (deps: never, ...args: infer A) => infer R
+  ? (...args: A) => R
+  : never
 
 // リクエストのヘッダーは Hono のアプリ（hono/app.ts）が Initial Context に足す
 export const orpc = implement(contract).$context<RpcContext & { headers: Headers }>()

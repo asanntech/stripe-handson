@@ -1,8 +1,8 @@
 import { createORPCClient } from '@orpc/client'
 import { RPCLink } from '@orpc/client/fetch'
 import type { AppClient } from '@stripe-handson/contract'
+import { createTestAppContext } from '@test/helpers/app-context'
 import { truncateAllTables } from '@test/helpers/database'
-import { createTestRpcContext } from '@test/helpers/rpc-context'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -26,7 +26,7 @@ describe('X-User-Id による認証', () => {
 
   it('X-User-Id がないとき 401 を返し サーバー側のログには出さない', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const app = createHonoApp(createTestRpcContext({ db }))
+    const app = createHonoApp(createTestAppContext({ db }))
     const client: AppClient = createORPCClient(
       new RPCLink({ url: 'http://localhost/api', fetch: async (request) => app.fetch(request) }),
     )
@@ -40,7 +40,7 @@ describe('X-User-Id による認証', () => {
   })
 
   it('X-User-Id が存在しないユーザーのとき 401 を返す', async () => {
-    const app = createHonoApp(createTestRpcContext({ db }))
+    const app = createHonoApp(createTestAppContext({ db }))
     const client: AppClient = createORPCClient(
       new RPCLink({
         url: 'http://localhost/api',
@@ -56,7 +56,7 @@ describe('X-User-Id による認証', () => {
   })
 
   it('X-User-Id が UUID でないとき 401 を返す', async () => {
-    const app = createHonoApp(createTestRpcContext({ db }))
+    const app = createHonoApp(createTestAppContext({ db }))
     const client: AppClient = createORPCClient(
       new RPCLink({
         url: 'http://localhost/api',
@@ -72,7 +72,7 @@ describe('X-User-Id による認証', () => {
   })
 
   it('X-User-Id がないままメッセージを送信したとき 401 を返す', async () => {
-    const app = createHonoApp(createTestRpcContext({ db }))
+    const app = createHonoApp(createTestAppContext({ db }))
     const client: AppClient = createORPCClient(
       new RPCLink({ url: 'http://localhost/api', fetch: async (request) => app.fetch(request) }),
     )
