@@ -18,10 +18,12 @@ export const createHonoApp = ({ receiveStripeEvent, ...context }: AppContext) =>
 
   // Stripe Webhook は oRPC を通さない素のルート（署名は raw body に対して計算されるため、パース前の本文が要る）
   app.post('/webhooks/stripe', async (c) => {
-    await receiveStripeEvent({
+    const result = await receiveStripeEvent({
       rawBody: await c.req.text(),
       signature: c.req.header('stripe-signature') ?? null,
     })
+    // 想定内のエラーは署名の不正だけ（クライアント起因なので 400。ログには出さない）
+    if (!result.ok) return c.body(null, 400)
     return c.body(null, 200)
   })
 

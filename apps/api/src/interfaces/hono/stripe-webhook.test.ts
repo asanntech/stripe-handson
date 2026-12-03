@@ -1,7 +1,7 @@
 import { createTestAppContext, TEST_STRIPE_WEBHOOK_SECRET } from '@test/helpers/app-context'
 import { truncateAllTables } from '@test/helpers/database'
 import Stripe from 'stripe'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
 import { stripeEvents } from '@/infrastructure/db/schema'
@@ -30,6 +30,10 @@ describe('Stripe Webhook のルート', () => {
     await db.$client.end()
   })
 
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('Webhook のルートに正しい署名で送ったとき 200 を返す', async () => {
     const rawBody = JSON.stringify({
       id: 'evt_test_1',
@@ -48,5 +52,15 @@ describe('Stripe Webhook のルート', () => {
     expect(await db.select().from(stripeEvents)).toEqual([
       expect.objectContaining({ eventId: 'evt_test_1' }),
     ])
+  })
+
+  it('署名が不正・署名ヘッダーがないとき 400 を返してログに出さない', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rawBody = JSON.stringify({ id: 'evt_test_1', object: 'event', type: 'x', data: {} })
+
+    expect((await postWebhook(rawBody, { 'stripe-signature': 't=1,v1=invalid' })).status).toBe(400)
+    expect((await postWebhook(rawBody, {})).status).toBe(400)
+    // 署名の不正はクライアント起因（4xx）なのでログに出さない（.claude/rules/error-logging.md）
+    expect(consoleError).not.toHaveBeenCalled()
   })
 })
