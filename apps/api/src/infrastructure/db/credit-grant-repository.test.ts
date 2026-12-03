@@ -1,4 +1,5 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { createPaidPurchase } from '@test/helpers/purchase'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -117,6 +118,7 @@ describe('CreditGrantRepository: 有効な付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 500,
           remaining: 500,
           grantMonth: null,
@@ -126,6 +128,7 @@ describe('CreditGrantRepository: 有効な付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 300,
           remaining: 200,
           grantMonth: null,
@@ -155,6 +158,7 @@ describe('CreditGrantRepository: 有効な付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 100,
           remaining: 0,
           grantMonth: null,
@@ -298,6 +302,7 @@ describe('CreditGrantRepository: 失効した付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 500,
           remaining: 500,
           grantMonth: null,

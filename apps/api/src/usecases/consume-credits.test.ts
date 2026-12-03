@@ -1,4 +1,5 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { createPaidPurchase } from '@test/helpers/purchase'
 import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
@@ -43,6 +44,7 @@ describe('クレジットの消費（consumeCredits）', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 500,
           remaining: 500,
           grantMonth: null,
@@ -103,6 +105,7 @@ describe('クレジットの消費（consumeCredits）', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 500,
           remaining: 500,
           grantMonth: null,

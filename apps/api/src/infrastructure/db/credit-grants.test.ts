@@ -1,4 +1,5 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { createPaidPurchase } from '@test/helpers/purchase'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
@@ -79,6 +80,7 @@ describe('credit_grants の制約', () => {
     expect(
       await insertGrant({
         source: 'purchase',
+        purchaseId: await createPaidPurchase(db, alice.id),
         amount: 500,
         remaining: 500,
         grantMonth: null,

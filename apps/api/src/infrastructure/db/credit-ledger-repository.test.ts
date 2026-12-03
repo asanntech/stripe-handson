@@ -1,4 +1,5 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { createPaidPurchase } from '@test/helpers/purchase'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -120,7 +121,13 @@ describe('CreditLedgerRepository', () => {
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
     const [grant] = await db
       .insert(creditGrants)
-      .values({ userId: alice.id, source: 'purchase', amount: 500, remaining: 500 })
+      .values({
+        userId: alice.id,
+        source: 'purchase',
+        purchaseId: await createPaidPurchase(db, alice.id),
+        amount: 500,
+        remaining: 500,
+      })
       .returning()
     if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
 
