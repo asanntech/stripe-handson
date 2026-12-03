@@ -62,4 +62,30 @@ describe('purchases の制約', () => {
       }),
     ).toBeNull()
   })
+
+  it('同じ Checkout Session ID を 2 つの購入に保存しようとしたとき ユニーク制約で拒否される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const insertPurchase = (idempotencyKey: string) =>
+      db
+        .insert(purchases)
+        .values({
+          userId: alice.id,
+          idempotencyKey,
+          status: 'pending',
+          packId: 'small',
+          credits: 500,
+          amountJpy: 500,
+          checkoutSessionId: 'cs_test_1',
+          checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_1',
+        })
+        .then(() => null)
+        .catch((e: unknown) => e)
+
+    expect(await insertPurchase('6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11')).toBeNull()
+    // 23505: unique_violation（セッション 1 つは購入 1 件のもの。2 件に紐づくと、決済の完了をどちらに反映するか決まらない）
+    expect(getPgErrorCode(await insertPurchase('0b7e9a7c-5d2f-4b8e-a1c3-9f6d2e4b7a10'))).toBe(
+      '23505',
+    )
+  })
 })

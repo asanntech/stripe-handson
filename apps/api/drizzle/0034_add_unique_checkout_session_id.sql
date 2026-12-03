@@ -1,0 +1,1 @@
+ALTER TABLE "purchases" ADD CONSTRAINT "purchases_checkout_session_id_unique" UNIQUE("checkout_session_id");

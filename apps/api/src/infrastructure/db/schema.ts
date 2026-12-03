@@ -263,6 +263,8 @@ export const purchases = pgTable(
   // 同じユーザーの同じ冪等キーは同じ購入（再送の判定は、先に SELECT せずこの制約で行う）。キーの名前空間はユーザーごと
   (t) => [
     unique('purchases_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey),
+    // Checkout Session 1 つは購入 1 件のもの（Webhook は client_reference_id で購入を引くが、セッションの取り違えを止める最後の砦）
+    unique('purchases_checkout_session_id_unique').on(t.checkoutSessionId),
     // Checkout Session の ID と URL は両方あるか両方ないか（片方だけだと「未保存」と読まれ、Stripe を呼び直してしまう）
     check(
       'purchases_checkout_session_complete',
