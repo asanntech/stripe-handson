@@ -54,4 +54,16 @@ describe('Stripe Webhook の受信（receiveStripeEvent）', () => {
       }),
     ])
   })
+
+  it('同じ event_id のイベントを 2 回受け取ったとき 受信箱は 1 行のままで、どちらも成功を返す', async () => {
+    // Stripe は 200 を受け取れなかったイベントを同じ event_id で再送する
+    const request = signedRequest({ id: 'evt_test_1', type: 'checkout.session.completed' })
+
+    expect(await receive(request)).toEqual({ ok: true, value: undefined })
+    expect(await receive(request)).toEqual({ ok: true, value: undefined })
+
+    expect(await db.select().from(stripeEvents)).toEqual([
+      expect.objectContaining({ eventId: 'evt_test_1' }),
+    ])
+  })
 })

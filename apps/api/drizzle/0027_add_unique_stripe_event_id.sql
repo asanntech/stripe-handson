@@ -1,0 +1,1 @@
+ALTER TABLE "stripe_events" ADD CONSTRAINT "stripe_events_event_id_unique" UNIQUE("event_id");

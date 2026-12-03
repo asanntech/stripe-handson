@@ -264,13 +264,18 @@ export const purchases = pgTable(
 export const stripeEventStatus = pgEnum('stripe_event_status', ['pending'])
 
 // Webhook の受信箱。受信では署名を検証して保存するだけにし、業務処理はワーカーが行う（plan.md「Webhook 受信箱」）
-export const stripeEvents = pgTable('stripe_events', {
-  id: uuid().primaryKey().defaultRandom(),
-  // Stripe のイベント ID（evt_...）
-  eventId: text().notNull(),
-  type: text().notNull(),
-  // イベント本体（Stripe から届いたまま。処理時に種類ごとに必要な値を取り出す）
-  payload: jsonb().notNull(),
-  status: stripeEventStatus().notNull(),
-  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-})
+export const stripeEvents = pgTable(
+  'stripe_events',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    // Stripe のイベント ID（evt_...）
+    eventId: text().notNull(),
+    type: text().notNull(),
+    // イベント本体（Stripe から届いたまま。処理時に種類ごとに必要な値を取り出す）
+    payload: jsonb().notNull(),
+    status: stripeEventStatus().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  // Stripe は同じイベントを再送する（200 を受け取れなかったときなど）。1 イベント 1 行にして二重処理を防ぐ
+  (t) => [unique('stripe_events_event_id_unique').on(t.eventId)],
+)
