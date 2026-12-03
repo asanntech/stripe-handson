@@ -5,6 +5,9 @@ import type { StripeWebhook } from '@/usecases/ports/stripe-webhook'
 import type { TransactionManager } from '@/usecases/ports/transaction-manager'
 import { grantPurchasedCredits, type PurchaseGrantRepositories } from './grant-purchased-credits'
 
+// 処理の失敗がこの回数に達したイベントは隔離する（直らない失敗で、同じイベントを処理し続けない）
+const MAX_STRIPE_EVENT_ATTEMPTS = 5
+
 type Deps = {
   stripeWebhook: StripeWebhook
   tx: TransactionManager<
@@ -14,7 +17,8 @@ type Deps = {
 
 // ワーカーの 1 回分: 未処理のイベントを 1 件取得して処理する。処理と「処理済み」への更新は同じ Tx で行う
 // （途中で落ちたら両方とも戻り、次の回で取り直す）。
-// processed: 1 件処理した / empty: 未処理のイベントがなかった / failed: 処理に失敗した（試行回数を記録して未処理のまま残した）
+// processed: 1 件処理した / empty: 未処理のイベントがなかった /
+// failed: 処理に失敗した（試行回数を記録して未処理のまま残した。上限に達したら隔離した）
 export const processNextStripeEvent = async (
   deps: Deps,
 ): Promise<'processed' | 'empty' | 'failed'> => {
@@ -29,9 +33,11 @@ export const processNextStripeEvent = async (
     // 処理の Tx はロールバック済みなので、失敗の記録は別の Tx で行う（同じ Tx だと記録も一緒に消える）
     // コールバックの中の代入は TypeScript の絞り込みに反映されないため、型を付けた定数に移す
     const id: string = claimedId
-    const result = await deps.tx.run(async ({ stripeEvents }) =>
-      ok(await stripeEvents.recordFailure({ id, error: String(error) })),
-    )
+    const result = await deps.tx.run(async ({ stripeEvents }) => {
+      const { attempts } = await stripeEvents.recordFailure({ id, error: String(error) })
+      if (attempts >= MAX_STRIPE_EVENT_ATTEMPTS) await stripeEvents.quarantine(id)
+      return ok(undefined)
+    })
     if (!result.ok) throw new Error('失敗の記録は Err を返さないはず', { cause: result.error })
     return 'failed'
   }

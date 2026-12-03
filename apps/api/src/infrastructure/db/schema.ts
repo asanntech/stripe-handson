@@ -273,8 +273,13 @@ export const purchases = pgTable(
   ],
 )
 
-// 受信箱のイベントの状態。pending: 未処理 / processed: 処理済み（処理対象外の種類も含む）（隔離は使うときに足す）
-export const stripeEventStatus = pgEnum('stripe_event_status', ['pending', 'processed'])
+// 受信箱のイベントの状態。pending: 未処理 / processed: 処理済み（処理対象外の種類も含む）/
+// quarantined: 隔離（失敗が上限に達したので、ワーカーはもう取得しない。原因を調べて手で再処理する）
+export const stripeEventStatus = pgEnum('stripe_event_status', [
+  'pending',
+  'processed',
+  'quarantined',
+])
 
 // Webhook の受信箱。受信では署名を検証して保存するだけにし、業務処理はワーカーが行う（plan.md「Webhook 受信箱」）
 export const stripeEvents = pgTable(

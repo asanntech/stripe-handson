@@ -229,4 +229,21 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
     ])
     expect(await db.select().from(creditGrants)).toEqual([])
   })
+
+  it('5 回目の失敗のとき イベントを「隔離」にして、以降の処理で取得しない', async () => {
+    await createPendingPurchase()
+    // すでに 4 回失敗しているイベント
+    await db.insert(stripeEvents).values({
+      ...checkoutCompleted('evt_test_1', '00000000-0000-4000-8000-0000000000ff'),
+      attempts: 4,
+    })
+
+    expect(await processNext()).toBe('failed')
+
+    expect(await db.select().from(stripeEvents)).toEqual([
+      expect.objectContaining({ eventId: 'evt_test_1', status: 'quarantined', attempts: 5 }),
+    ])
+    // 隔離したイベントは取り直さない（直らない失敗でワーカーが同じイベントを処理し続けない）
+    expect(await processNext()).toBe('empty')
+  })
 })

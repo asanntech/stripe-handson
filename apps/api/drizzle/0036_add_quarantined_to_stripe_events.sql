@@ -1,0 +1,1 @@
+ALTER TYPE "public"."stripe_event_status" ADD VALUE 'quarantined';

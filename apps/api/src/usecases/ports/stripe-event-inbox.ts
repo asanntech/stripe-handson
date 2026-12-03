@@ -11,6 +11,8 @@ export interface StripeEventInbox {
   // （処理と「処理済み」への更新を同じ Tx で行い、終わるまでほかのワーカーに取らせない）
   findNextPendingForUpdate(): Promise<PendingStripeEvent | null>
   markProcessed(id: string): Promise<void>
-  // 処理の失敗を記録する（試行回数を 1 増やし、最後のエラーを残す。「未処理」のまま次の回で取り直す）
-  recordFailure(failure: { id: string; error: string }): Promise<void>
+  // 処理の失敗を記録し（試行回数を 1 増やし、最後のエラーを残す）、増やしたあとの試行回数を返す。状態は変えない
+  recordFailure(failure: { id: string; error: string }): Promise<{ attempts: number }>
+  // 「隔離」にする（ワーカーはもう取得しない）
+  quarantine(id: string): Promise<void>
 }

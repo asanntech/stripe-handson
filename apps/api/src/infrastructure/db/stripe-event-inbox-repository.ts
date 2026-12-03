@@ -36,10 +36,17 @@ export const createStripeEventInboxRepository = (db: DbExecutor): StripeEventInb
   },
 
   recordFailure: async ({ id, error }) => {
-    await db
+    const [row] = await db
       .update(stripeEvents)
       // 読んだ値に足して書き戻さず、DB 上で加算する（同じイベントの失敗が同時に記録されても数え漏らさない）
       .set({ attempts: sql`${stripeEvents.attempts} + 1`, lastError: error })
       .where(eq(stripeEvents.id, id))
+      .returning({ attempts: stripeEvents.attempts })
+    if (!row) throw new Error(`受信箱のイベント ${id} が見つかりません`)
+    return row
+  },
+
+  quarantine: async (id) => {
+    await db.update(stripeEvents).set({ status: 'quarantined' }).where(eq(stripeEvents.id, id))
   },
 })
