@@ -66,4 +66,17 @@ describe('Stripe Webhook の受信（receiveStripeEvent）', () => {
       expect.objectContaining({ eventId: 'evt_test_1' }),
     ])
   })
+
+  it('署名が不正・署名ヘッダーがないとき 受信箱に保存せず invalid_signature を返す', async () => {
+    const request = signedRequest({ id: 'evt_test_1', type: 'checkout.session.completed' })
+    // 署名したあとに本体を書き換えた（改ざん）
+    const tampered = { ...request, rawBody: request.rawBody.replace('evt_test_1', 'evt_test_2') }
+
+    expect(await receive(tampered)).toEqual({ ok: false, error: { type: 'invalid_signature' } })
+    expect(await receive({ ...request, signature: null })).toEqual({
+      ok: false,
+      error: { type: 'invalid_signature' },
+    })
+    expect(await db.select().from(stripeEvents)).toEqual([])
+  })
 })
