@@ -153,6 +153,8 @@ export const creditGrants = pgTable(
   (t) => [
     // 無償付与はユーザーごとに月 1 回だけ（二重付与を止める最後の砦）。購入分は grant_month が null なので対象外
     unique('credit_grants_user_id_grant_month_unique').on(t.userId, t.grantMonth),
+    // 購入 1 件につき付与は 1 つだけ（二重付与を止める最後の砦）。無償付与は purchase_id が null なので対象外
+    unique('credit_grants_purchase_id_unique').on(t.purchaseId),
     // 残量は付与額を超えず、0 未満にもしない（足りない分は未精算として残高をマイナスにする）
     check(
       'credit_grants_remaining_within_amount',

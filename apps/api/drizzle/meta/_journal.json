@@ -225,6 +225,13 @@
       "when": 1796264166150,
       "tag": "0031_add_purchase_to_credit_ledger_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796265809811,
+      "tag": "0032_add_unique_purchase_grant",
+      "breakpoints": true
     }
   ]
 }

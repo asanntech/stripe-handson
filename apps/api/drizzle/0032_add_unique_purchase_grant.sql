@@ -1,0 +1,1 @@
+ALTER TABLE "credit_grants" ADD CONSTRAINT "credit_grants_purchase_id_unique" UNIQUE("purchase_id");
