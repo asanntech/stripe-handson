@@ -14,11 +14,37 @@ type Deps = {
 
 // ワーカーの 1 回分: 未処理のイベントを 1 件取得して処理する。処理と「処理済み」への更新は同じ Tx で行う
 // （途中で落ちたら両方とも戻り、次の回で取り直す）。
-// processed: 1 件処理した / empty: 未処理のイベントがなかった
-export const processNextStripeEvent = async (deps: Deps): Promise<'processed' | 'empty'> => {
+// processed: 1 件処理した / empty: 未処理のイベントがなかった / failed: 処理に失敗した（試行回数を記録して未処理のまま残した）
+export const processNextStripeEvent = async (
+  deps: Deps,
+): Promise<'processed' | 'empty' | 'failed'> => {
+  // 失敗したときに記録する対象。処理の Tx はロールバックされるので、取得したイベントの ID を外に持ち出しておく
+  let claimedId: string | null = null
+  try {
+    return await processInTransaction(deps, (id) => {
+      claimedId = id
+    })
+  } catch (error) {
+    if (claimedId === null) throw error
+    // 処理の Tx はロールバック済みなので、失敗の記録は別の Tx で行う（同じ Tx だと記録も一緒に消える）
+    // コールバックの中の代入は TypeScript の絞り込みに反映されないため、型を付けた定数に移す
+    const id: string = claimedId
+    const result = await deps.tx.run(async ({ stripeEvents }) =>
+      ok(await stripeEvents.recordFailure({ id, error: String(error) })),
+    )
+    if (!result.ok) throw new Error('失敗の記録は Err を返さないはず', { cause: result.error })
+    return 'failed'
+  }
+}
+
+const processInTransaction = async (
+  deps: Deps,
+  onClaimed: (id: string) => void,
+): Promise<'processed' | 'empty'> => {
   const result = await deps.tx.run(async ({ stripeEvents, purchases, ...grantRepos }) => {
     const event = await stripeEvents.findNextPendingForUpdate()
     if (event === null) return ok('empty' as const)
+    onClaimed(event.id)
     const paymentEvent = deps.stripeWebhook.toPaymentEvent(event)
     switch (paymentEvent.type) {
       case 'checkout_completed': {

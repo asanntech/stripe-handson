@@ -205,4 +205,28 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
       expect.objectContaining({ eventId: 'evt_test_2', status: 'processed' }),
     ])
   })
+
+  it('購入が見つからないイベントの処理で例外が起きたとき 書き込みをロールバックし、別の Tx で試行回数と最後のエラーを記録して「未処理」のまま残す', async () => {
+    const purchase = await createPendingPurchase()
+    // 存在しない購入 ID を記録したセッション（別環境のセッションなど）
+    await db
+      .insert(stripeEvents)
+      .values(checkoutCompleted('evt_test_1', '00000000-0000-4000-8000-0000000000ff'))
+
+    expect(await processNext()).toBe('failed')
+
+    expect(await db.select().from(stripeEvents)).toEqual([
+      expect.objectContaining({
+        eventId: 'evt_test_1',
+        status: 'pending',
+        attempts: 1,
+        lastError: expect.stringContaining('00000000-0000-4000-8000-0000000000ff'),
+        processedAt: null,
+      }),
+    ])
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({ id: purchase.id, status: 'pending' }),
+    ])
+    expect(await db.select().from(creditGrants)).toEqual([])
+  })
 })

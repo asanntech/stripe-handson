@@ -289,6 +289,9 @@ export const stripeEvents = pgTable(
     status: stripeEventStatus().notNull(),
     // 処理済みにした日時。未処理なら null
     processedAt: timestamp({ withTimezone: true }),
+    // 処理に失敗した回数と、最後の失敗の内容（調査用）。失敗するたびに別の Tx で記録する
+    attempts: integer().notNull().default(0),
+    lastError: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   // Stripe は同じイベントを再送する（200 を受け取れなかったときなど）。1 イベント 1 行にして二重処理を防ぐ

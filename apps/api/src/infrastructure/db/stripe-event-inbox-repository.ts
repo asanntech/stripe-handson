@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import type { StripeEventInbox } from '@/usecases/ports/stripe-event-inbox'
 import type { DbExecutor } from './client'
 import { stripeEvents } from './schema'
@@ -32,6 +32,14 @@ export const createStripeEventInboxRepository = (db: DbExecutor): StripeEventInb
     await db
       .update(stripeEvents)
       .set({ status: 'processed', processedAt: new Date() })
+      .where(eq(stripeEvents.id, id))
+  },
+
+  recordFailure: async ({ id, error }) => {
+    await db
+      .update(stripeEvents)
+      // 読んだ値に足して書き戻さず、DB 上で加算する（同じイベントの失敗が同時に記録されても数え漏らさない）
+      .set({ attempts: sql`${stripeEvents.attempts} + 1`, lastError: error })
       .where(eq(stripeEvents.id, id))
   },
 })

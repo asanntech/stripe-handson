@@ -246,6 +246,13 @@
       "when": 1796266503627,
       "tag": "0034_add_unique_checkout_session_id",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796266662162,
+      "tag": "0035_add_attempts_to_stripe_events",
+      "breakpoints": true
     }
   ]
 }
