@@ -26,4 +26,21 @@ describe('Stripe Webhook の署名検証（StripeWebhookVerifier）', () => {
       payload: event,
     })
   })
+
+  it('checkout.session.completed を読み替えたとき セッションに記録した購入 ID を返し、それ以外の種類は対象外にする', () => {
+    const payload = {
+      id: 'evt_test_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: { object: { id: 'cs_test_1', client_reference_id: 'purchase-1' } },
+    }
+
+    expect(verifier.toPaymentEvent({ type: 'checkout.session.completed', payload })).toEqual({
+      type: 'checkout_completed',
+      purchaseId: 'purchase-1',
+    })
+    expect(
+      verifier.toPaymentEvent({ type: 'customer.created', payload: { type: 'customer.created' } }),
+    ).toEqual({ type: 'ignored' })
+  })
 })

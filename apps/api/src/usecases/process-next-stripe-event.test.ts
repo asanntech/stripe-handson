@@ -1,22 +1,70 @@
 import { truncateAllTables } from '@test/helpers/database'
+import Stripe from 'stripe'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
-import { stripeEvents } from '@/infrastructure/db/schema'
+import { createPurchaseRepository } from '@/infrastructure/db/purchase-repository'
+import { purchases, stripeEvents, users } from '@/infrastructure/db/schema'
 import { createStripeEventInboxRepository } from '@/infrastructure/db/stripe-event-inbox-repository'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
+import { StripeWebhookVerifier } from '@/infrastructure/payment/stripe-webhook'
 import { processNextStripeEvent } from './process-next-stripe-event'
 
 describe('受信箱のイベントの処理（processNextStripeEvent）', () => {
   const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
 
   // 依存は本物のリポジトリ（実 PostgreSQL）を渡す（.claude/rules/testing.md）
+  // イベント本体の読み替えは通信しないので実物を使う（署名の検証はしない）
   const processNext = () =>
     processNextStripeEvent({
+      stripeWebhook: new StripeWebhookVerifier(new Stripe('sk_test_dummy'), {
+        secret: 'whsec_test_secret',
+      }),
       tx: createTransactionManager(db, (t) => ({
         stripeEvents: createStripeEventInboxRepository(t),
+        purchases: createPurchaseRepository(t),
       })),
     })
+
+  const createPendingPurchase = async () => {
+    const [user] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!user) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [purchase] = await db
+      .insert(purchases)
+      .values({
+        userId: user.id,
+        idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+        status: 'pending',
+        packId: 'small',
+        credits: 500,
+        amountJpy: 500,
+        checkoutSessionId: 'cs_test_1',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_1',
+      })
+      .returning()
+    if (!purchase) throw new Error('準備: purchases の INSERT が行を返しませんでした')
+    return purchase
+  }
+
+  // Stripe が送ってくる checkout.session.completed の形（セッション作成時に client_reference_id に購入 ID を入れている）
+  const checkoutCompleted = (eventId: string, purchaseId: string) => ({
+    eventId,
+    type: 'checkout.session.completed',
+    payload: {
+      id: eventId,
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_1',
+          object: 'checkout.session',
+          client_reference_id: purchaseId,
+          payment_status: 'paid',
+        },
+      },
+    },
+    status: 'pending' as const,
+  })
 
   beforeEach(async () => {
     await truncateAllTables(db)
@@ -49,5 +97,19 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
     ])
     // 処理済みは取り直さない
     expect(await processNext()).toBe('empty')
+  })
+
+  it('checkout.session.completed を処理したとき 購入を「支払済み」にしてイベントを「処理済み」にする', async () => {
+    const purchase = await createPendingPurchase()
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_1', purchase.id))
+
+    expect(await processNext()).toBe('processed')
+
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({ id: purchase.id, status: 'paid' }),
+    ])
+    expect(await db.select().from(stripeEvents)).toEqual([
+      expect.objectContaining({ eventId: 'evt_test_1', status: 'processed' }),
+    ])
   })
 })

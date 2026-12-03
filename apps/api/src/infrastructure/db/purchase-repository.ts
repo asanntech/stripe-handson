@@ -40,4 +40,8 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
       .set({ checkoutSessionId: checkoutSession.id, checkoutUrl: checkoutSession.url })
       .where(eq(purchases.id, purchaseId))
   },
+
+  markPaid: async (purchaseId) => {
+    await db.update(purchases).set({ status: 'paid' }).where(eq(purchases.id, purchaseId))
+  },
 })

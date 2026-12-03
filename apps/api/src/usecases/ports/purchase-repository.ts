@@ -33,4 +33,6 @@ export interface PurchaseRepository {
     purchaseId: string
     checkoutSession: CheckoutSession
   }): Promise<void>
+  // 購入を「支払済み」にする（Checkout の決済完了を Webhook で受けたとき）
+  markPaid(purchaseId: string): Promise<void>
 }

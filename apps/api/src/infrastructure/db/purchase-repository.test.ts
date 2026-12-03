@@ -140,3 +140,35 @@ describe('PurchaseRepository: Checkout Session の保存', () => {
     })
   })
 })
+
+describe('PurchaseRepository: 支払済みへの遷移', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('未決済の購入を支払済みにしたとき 状態が paid になる', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const repository = createPurchaseRepository(db)
+    const created = await repository.create({
+      userId: alice.id,
+      idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+      packId: 'small',
+      credits: 500,
+      amountJpy: 500,
+    })
+    if (!created.ok) throw new Error('準備: 購入を作れませんでした')
+
+    await repository.markPaid(created.value.id)
+
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({ id: created.value.id, status: 'paid' }),
+    ])
+  })
+})

@@ -2,6 +2,7 @@ import Stripe from 'stripe'
 import { err, ok, type Result } from '@/domain/result'
 import type {
   InvalidSignatureError,
+  PaymentEvent,
   ReceivedStripeEvent,
   StripeWebhook,
 } from '@/usecases/ports/stripe-webhook'
@@ -31,5 +32,15 @@ export class StripeWebhookVerifier implements StripeWebhook {
       }
       throw error
     }
+  }
+  toPaymentEvent({ type, payload }: { type: string; payload: unknown }): PaymentEvent {
+    if (type !== 'checkout.session.completed') return { type: 'ignored' }
+    // 署名を検証して保存したイベントなので、Stripe のイベントの形をしている
+    const session = (payload as Stripe.CheckoutSessionCompletedEvent).data.object
+    // 購入 ID を記録せずに作ったセッション（このアプリ以外で作ったものなど）はバグか設定ミスなので、例外にする
+    if (session.client_reference_id === null) {
+      throw new Error(`Checkout Session ${session.id} に購入 ID（client_reference_id）がありません`)
+    }
+    return { type: 'checkout_completed', purchaseId: session.client_reference_id }
   }
 }
