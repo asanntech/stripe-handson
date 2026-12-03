@@ -3,8 +3,18 @@ import Stripe from 'stripe'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
+import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
+import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
+import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-repository'
 import { createPurchaseRepository } from '@/infrastructure/db/purchase-repository'
-import { purchases, stripeEvents, users } from '@/infrastructure/db/schema'
+import {
+  creditBalances,
+  creditGrants,
+  creditLedgerEntries,
+  purchases,
+  stripeEvents,
+  users,
+} from '@/infrastructure/db/schema'
 import { createStripeEventInboxRepository } from '@/infrastructure/db/stripe-event-inbox-repository'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { StripeWebhookVerifier } from '@/infrastructure/payment/stripe-webhook'
@@ -23,6 +33,9 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
       tx: createTransactionManager(db, (t) => ({
         stripeEvents: createStripeEventInboxRepository(t),
         purchases: createPurchaseRepository(t),
+        creditBalances: createCreditBalanceRepository(t),
+        creditGrants: createCreditGrantRepository(t),
+        creditLedger: createCreditLedgerRepository(t),
       })),
     })
 
@@ -110,6 +123,37 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
     ])
     expect(await db.select().from(stripeEvents)).toEqual([
       expect.objectContaining({ eventId: 'evt_test_1', status: 'processed' }),
+    ])
+  })
+
+  it('checkout.session.completed を処理したとき 購入のクレジット数で有償・失効なしの付与と台帳を作り、残高を増やす', async () => {
+    const purchase = await createPendingPurchase()
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_1', purchase.id))
+
+    expect(await processNext()).toBe('processed')
+
+    const [grant] = await db.select().from(creditGrants)
+    expect(grant).toEqual(
+      expect.objectContaining({
+        userId: purchase.userId,
+        source: 'purchase',
+        purchaseId: purchase.id,
+        amount: 500,
+        remaining: 500,
+        grantMonth: null,
+        expiresAt: null,
+      }),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toEqual([
+      expect.objectContaining({
+        userId: purchase.userId,
+        type: 'purchase',
+        amount: 500,
+        creditGrantId: grant?.id,
+      }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: 500 }),
     ])
   })
 })

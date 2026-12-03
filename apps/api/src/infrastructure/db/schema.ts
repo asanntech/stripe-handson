@@ -146,6 +146,8 @@ export const creditGrants = pgTable(
     grantMonth: date({ mode: 'string' }),
     // 失効日時。購入分は失効しないので null
     expiresAt: timestamp({ withTimezone: true }),
+    // 購入分の付与の元になった購入。無償付与は null
+    purchaseId: uuid().references(() => purchases.id),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -184,7 +186,7 @@ export const creditBalances = pgTable(
   ],
 )
 
-// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消（購入・返金などは使う章で足す）
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / purchase: 購入 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消（返金などは使う章で足す）
 export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'monthly_grant',
   'consumption',
@@ -197,6 +199,8 @@ export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'settlement',
   // 未精算の解消: 相殺した分の未精算を打ち消す（付与なし。正の値）
   'overdraft_settled',
+  // 購入: プリペイド購入による付与（購入分の付与を指す。正の値）
+  'purchase',
 ])
 
 // 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）

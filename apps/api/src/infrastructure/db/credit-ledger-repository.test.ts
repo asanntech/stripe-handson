@@ -114,4 +114,30 @@ describe('CreditLedgerRepository', () => {
       }),
     ])
   })
+
+  it('台帳に購入を記録したとき 種類「購入」・正の増減額で 購入分の付与を指して保存される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [grant] = await db
+      .insert(creditGrants)
+      .values({ userId: alice.id, source: 'purchase', amount: 500, remaining: 500 })
+      .returning()
+    if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+
+    await createCreditLedgerRepository(db).record({
+      userId: alice.id,
+      type: 'purchase',
+      amount: 500,
+      creditGrantId: grant.id,
+    })
+
+    expect(await db.select().from(creditLedgerEntries)).toEqual([
+      expect.objectContaining({
+        userId: alice.id,
+        type: 'purchase',
+        amount: 500,
+        creditGrantId: grant.id,
+      }),
+    ])
+  })
 })

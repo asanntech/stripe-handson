@@ -42,6 +42,12 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
   },
 
   markPaid: async (purchaseId) => {
-    await db.update(purchases).set({ status: 'paid' }).where(eq(purchases.id, purchaseId))
+    const [row] = await db
+      .update(purchases)
+      .set({ status: 'paid' })
+      .where(eq(purchases.id, purchaseId))
+      .returning({ userId: purchases.userId, credits: purchases.credits })
+    if (!row) throw new Error(`購入 ${purchaseId} が見つかりません`)
+    return row
   },
 })

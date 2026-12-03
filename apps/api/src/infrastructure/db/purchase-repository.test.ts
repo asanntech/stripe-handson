@@ -152,7 +152,7 @@ describe('PurchaseRepository: 支払済みへの遷移', () => {
     await db.$client.end()
   })
 
-  it('未決済の購入を支払済みにしたとき 状態が paid になる', async () => {
+  it('未決済の購入を支払済みにしたとき 状態が paid になり 付与に使うユーザーとクレジット数を返す', async () => {
     const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
     const repository = createPurchaseRepository(db)
@@ -165,7 +165,7 @@ describe('PurchaseRepository: 支払済みへの遷移', () => {
     })
     if (!created.ok) throw new Error('準備: 購入を作れませんでした')
 
-    await repository.markPaid(created.value.id)
+    expect(await repository.markPaid(created.value.id)).toEqual({ userId: alice.id, credits: 500 })
 
     expect(await db.select().from(purchases)).toEqual([
       expect.objectContaining({ id: created.value.id, status: 'paid' }),
