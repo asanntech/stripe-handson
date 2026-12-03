@@ -9,16 +9,19 @@ import { createDatabaseHealthCheck } from './infrastructure/db/health-check'
 import { createMessageRepository } from './infrastructure/db/message-repository'
 import { createModelPriceRepository } from './infrastructure/db/model-price-repository'
 import { createPurchaseRepository } from './infrastructure/db/purchase-repository'
+import { createStripeEventInboxRepository } from './infrastructure/db/stripe-event-inbox-repository'
 import { createTransactionManager } from './infrastructure/db/transaction-manager'
 import { createUserRepository } from './infrastructure/db/user-repository'
 import { FakeLlmClient } from './infrastructure/llm/fake-llm-client'
 import { createStripe } from './infrastructure/payment/setup'
 import { StripePaymentGateway } from './infrastructure/payment/stripe-payment-gateway'
+import { StripeWebhookVerifier } from './infrastructure/payment/stripe-webhook'
 import { createHonoApp } from './interfaces/hono/app'
 import { authenticate } from './usecases/authenticate'
 import { createConversation } from './usecases/create-conversation'
 import { getBalance } from './usecases/get-balance'
 import { purchaseCredits } from './usecases/purchase-credits'
+import { receiveStripeEvent } from './usecases/receive-stripe-event'
 import { sendMessage } from './usecases/send-message'
 
 // コンポジションルート: 依存を組み立ててサーバーを起動するだけ（ロジックは置かない）
@@ -28,16 +31,19 @@ const conversations = createConversationRepository(db)
 const messages = createMessageRepository(db)
 const modelPrices = createModelPriceRepository(db)
 const purchases = createPurchaseRepository(db)
+const stripeEvents = createStripeEventInboxRepository(db)
 // 実 LLM には接続しない（plan.md）。開発時はストリーミングが目で追える速さで 30 トークン返す
 const llm = new FakeLlmClient(() => ({ inputTokens: 10, outputTokens: 30, chunkDelayMs: 50 }))
 // Stripe はテストモードのキーで実 API に接続する（決済後の戻り先はフロントエンドの画面）
-const paymentGateway = new StripePaymentGateway(
-  createStripe({ secretKey: requireEnv('STRIPE_SECRET_KEY') }),
-  {
-    successUrl: requireEnv('CHECKOUT_SUCCESS_URL'),
-    cancelUrl: requireEnv('CHECKOUT_CANCEL_URL'),
-  },
-)
+const stripe = createStripe({ secretKey: requireEnv('STRIPE_SECRET_KEY') })
+const paymentGateway = new StripePaymentGateway(stripe, {
+  successUrl: requireEnv('CHECKOUT_SUCCESS_URL'),
+  cancelUrl: requireEnv('CHECKOUT_CANCEL_URL'),
+})
+// Webhook の署名は、Stripe の Webhook エンドポイント（または stripe listen）のシークレットで検証する
+const stripeWebhook = new StripeWebhookVerifier(stripe, {
+  secret: requireEnv('STRIPE_WEBHOOK_SECRET'),
+})
 
 // ユースケースごとに、使うリポジトリだけを束ねて渡す（ここがユースケースの依存の一覧）
 const app = createHonoApp({
@@ -72,6 +78,7 @@ const app = createHonoApp({
       input,
     ),
   purchaseCredits: (input) => purchaseCredits({ purchases, paymentGateway }, input),
+  receiveStripeEvent: (input) => receiveStripeEvent({ stripeWebhook, stripeEvents }, input),
 })
 const port = Number(process.env.PORT ?? 3000)
 

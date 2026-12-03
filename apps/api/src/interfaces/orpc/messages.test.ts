@@ -1,9 +1,9 @@
 import { createORPCClient } from '@orpc/client'
 import { RPCLink } from '@orpc/client/fetch'
 import type { AppClient } from '@stripe-handson/contract'
+import { createTestAppContext } from '@test/helpers/app-context'
 import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
-import { createTestRpcContext } from '@test/helpers/rpc-context'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireEnv } from '@/config'
 import { monthlyGrantPeriod } from '@/domain/monthly-grant'
@@ -36,7 +36,7 @@ describe('メッセージ API', () => {
   }
 
   const createClient = (userId: string, llm?: LlmClient): AppClient => {
-    const app = createHonoApp(createTestRpcContext(llm === undefined ? { db } : { db, llm }))
+    const app = createHonoApp(createTestAppContext(llm === undefined ? { db } : { db, llm }))
     return createORPCClient(
       new RPCLink({
         url: 'http://localhost/api',

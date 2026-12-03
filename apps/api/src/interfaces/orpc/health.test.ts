@@ -1,7 +1,7 @@
 import { createORPCClient } from '@orpc/client'
 import { RPCLink } from '@orpc/client/fetch'
 import type { AppClient } from '@stripe-handson/contract'
-import { createTestRpcContext } from '@test/helpers/rpc-context'
+import { createTestAppContext } from '@test/helpers/app-context'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -19,7 +19,7 @@ describe('ヘルスチェック API', () => {
   })
 
   it('呼んだとき DB 疎通を含めて ok を返す', async () => {
-    const app = createHonoApp(createTestRpcContext({ db }))
+    const app = createHonoApp(createTestAppContext({ db }))
     const client: AppClient = createORPCClient(
       new RPCLink({ url: 'http://localhost/api', fetch: async (request) => app.fetch(request) }),
     )
@@ -35,7 +35,7 @@ describe('ヘルスチェック API', () => {
       connectionString: 'postgres://app:app@localhost:1/app',
       connectionTimeoutMillis: 1_000,
     })
-    const app = createHonoApp(createTestRpcContext({ db: unreachableDb }))
+    const app = createHonoApp(createTestAppContext({ db: unreachableDb }))
     const client: AppClient = createORPCClient(
       new RPCLink({ url: 'http://localhost/api', fetch: async (request) => app.fetch(request) }),
     )
@@ -56,7 +56,7 @@ describe('ヘルスチェック API', () => {
       connectionString: 'postgres://app:app@localhost:1/app',
       connectionTimeoutMillis: 1_000,
     })
-    const app = createHonoApp(createTestRpcContext({ db: unreachableDb }))
+    const app = createHonoApp(createTestAppContext({ db: unreachableDb }))
     const client: AppClient = createORPCClient(
       new RPCLink({ url: 'http://localhost/api', fetch: async (request) => app.fetch(request) }),
     )
@@ -81,7 +81,7 @@ describe('ヘルスチェック API', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const bug = new Error('想定外のバグ')
     const app = createHonoApp({
-      ...createTestRpcContext({ db }),
+      ...createTestAppContext({ db }),
       checkDatabase: () => {
         throw bug
       },
@@ -99,7 +99,7 @@ describe('ヘルスチェック API', () => {
 
   it('リクエストが壊れていて 4xx を返すとき サーバー側のログには出さない', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const app = createHonoApp(createTestRpcContext({ db }))
+    const app = createHonoApp(createTestAppContext({ db }))
 
     const response = await app.fetch(
       new Request('http://localhost/api/health/check', {
@@ -119,7 +119,7 @@ describe('ヘルスチェック API', () => {
       connectionString: 'postgres://app:app@localhost:1/app',
       connectionTimeoutMillis: 1_000,
     })
-    const app = createHonoApp(createTestRpcContext({ db: unreachableDb }))
+    const app = createHonoApp(createTestAppContext({ db: unreachableDb }))
 
     try {
       const response = await app.fetch(

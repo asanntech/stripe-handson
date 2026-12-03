@@ -1,8 +1,8 @@
 import { createORPCClient } from '@orpc/client'
 import { RPCLink } from '@orpc/client/fetch'
 import type { AppClient } from '@stripe-handson/contract'
+import { createTestAppContext } from '@test/helpers/app-context'
 import { truncateAllTables } from '@test/helpers/database'
-import { createTestRpcContext } from '@test/helpers/rpc-context'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -27,7 +27,7 @@ describe('購入 API', () => {
     paymentGateway?: PaymentGateway,
   ): AppClient => {
     const app = createHonoApp(
-      createTestRpcContext(paymentGateway === undefined ? { db } : { db, paymentGateway }),
+      createTestAppContext(paymentGateway === undefined ? { db } : { db, paymentGateway }),
     )
     return createORPCClient(
       new RPCLink({

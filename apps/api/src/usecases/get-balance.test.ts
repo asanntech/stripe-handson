@@ -1,6 +1,7 @@
 import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
 import { waitUntilAnyWaitingForLock } from '@test/helpers/lock'
+import { createPaidPurchase } from '@test/helpers/purchase'
 import { asc, eq } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
@@ -98,6 +99,7 @@ describe('残高の参照（getBalance）', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 300,
           remaining: 200,
           grantMonth: null,
@@ -193,6 +195,7 @@ describe('残高の参照（getBalance）', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 50,
           remaining: 50,
           grantMonth: null,

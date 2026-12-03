@@ -13,6 +13,15 @@ export const createCreditGrantRepository = (db: DbExecutor): CreditGrantReposito
     return row ?? null
   },
 
+  createPurchase: async (grant) => {
+    const [row] = await db
+      .insert(creditGrants)
+      .values({ ...grant, source: 'purchase' })
+      .returning({ id: creditGrants.id })
+    if (!row) throw new Error('credit_grants の INSERT が行を返しませんでした')
+    return row
+  },
+
   findActive: ({ userId, at }) =>
     db
       .select({ grantId: creditGrants.id, remaining: creditGrants.remaining })

@@ -183,6 +183,90 @@
       "when": 1796098610240,
       "tag": "0025_add_checkout_session_complete_check",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796259184552,
+      "tag": "0026_create_stripe_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796259635894,
+      "tag": "0027_add_unique_stripe_event_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796261187657,
+      "tag": "0028_add_processed_to_stripe_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796263081461,
+      "tag": "0029_add_paid_to_purchase_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796263475563,
+      "tag": "0030_add_purchase_id_to_credit_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796264166150,
+      "tag": "0031_add_purchase_to_credit_ledger_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796265809811,
+      "tag": "0032_add_unique_purchase_grant",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796266369125,
+      "tag": "0033_add_purchase_grant_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796266503627,
+      "tag": "0034_add_unique_checkout_session_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796266662162,
+      "tag": "0035_add_attempts_to_stripe_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796267079307,
+      "tag": "0036_add_quarantined_to_stripe_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796267484986,
+      "tag": "0037_add_pending_stripe_events_index",
+      "breakpoints": true
     }
   ]
 }

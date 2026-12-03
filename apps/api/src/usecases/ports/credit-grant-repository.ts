@@ -9,10 +9,19 @@ export type NewMonthlyGrant = {
   expiresAt: Date
 }
 
+// 購入分の付与（有償・失効なし）。残量は付与額から未精算の相殺額を引いた値（相殺がなければ付与額と同じ）
+export type NewPurchaseGrant = {
+  userId: string
+  purchaseId: string
+  amount: number
+  remaining: number
+}
+
 // 想定外の DB エラー（接続断など）は例外のまま投げる（plan.md「エラーハンドリング方針」）
 export interface CreditGrantRepository {
   // その月の分がすでにあれば作らずに null を返す
   createMonthly(grant: NewMonthlyGrant): Promise<{ id: string } | null>
+  createPurchase(grant: NewPurchaseGrant): Promise<{ id: string }>
   // その時点で使える付与（残量があり失効前）を消費順に返す（失効が早い順 → 失効なし、同じなら作成順）
   findActive(key: { userId: string; at: Date }): Promise<GrantRemaining[]>
   // 失効日時を過ぎたのに残量がある付与を返す（遅延失効の対象）

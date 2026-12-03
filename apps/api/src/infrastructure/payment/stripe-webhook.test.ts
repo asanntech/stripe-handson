@@ -1,0 +1,64 @@
+import { unwrap } from '@test/helpers/result'
+import Stripe from 'stripe'
+import { describe, expect, it } from 'vitest'
+import { StripeWebhookVerifier } from './stripe-webhook'
+
+// 署名の検証は Stripe SDK のローカルな計算（通信しない）なので、実物をそのまま使う。
+// 署名は Stripe が Webhook に付けるのと同じ形式で、テスト用のシークレットから作る（plan.md「テスト方針」）
+describe('Stripe Webhook の署名検証（StripeWebhookVerifier）', () => {
+  const secret = 'whsec_test_secret'
+  const stripe = new Stripe('sk_test_dummy')
+  const verifier = new StripeWebhookVerifier(stripe, { secret })
+
+  it('正しい署名のペイロードを検証したとき イベントの ID・種類・本体を返す', () => {
+    const event = {
+      id: 'evt_test_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: { object: { id: 'cs_test_1', client_reference_id: 'purchase-1' } },
+    }
+    const rawBody = JSON.stringify(event)
+    const signature = stripe.webhooks.generateTestHeaderString({ payload: rawBody, secret })
+
+    expect(unwrap(verifier.verify({ rawBody, signature }))).toEqual({
+      eventId: 'evt_test_1',
+      type: 'checkout.session.completed',
+      payload: event,
+    })
+  })
+
+  it('checkout.session.completed を読み替えたとき セッションに記録した購入 ID を返し、それ以外の種類は対象外にする', () => {
+    const payload = {
+      id: 'evt_test_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: { id: 'cs_test_1', client_reference_id: 'purchase-1', payment_status: 'paid' },
+      },
+    }
+
+    expect(verifier.toPaymentEvent({ type: 'checkout.session.completed', payload })).toEqual({
+      type: 'checkout_completed',
+      purchaseId: 'purchase-1',
+    })
+    expect(
+      verifier.toPaymentEvent({ type: 'customer.created', payload: { type: 'customer.created' } }),
+    ).toEqual({ type: 'ignored' })
+  })
+
+  it('支払いが済んでいない checkout.session.completed を読み替えたとき 例外にする（付与させない）', () => {
+    // コンビニ払いなどの非同期決済は、入金前に payment_status: 'unpaid' で完了イベントが届く
+    const payload = {
+      id: 'evt_test_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: { id: 'cs_test_1', client_reference_id: 'purchase-1', payment_status: 'unpaid' },
+      },
+    }
+
+    expect(() => verifier.toPaymentEvent({ type: 'checkout.session.completed', payload })).toThrow(
+      'cs_test_1',
+    )
+  })
+})

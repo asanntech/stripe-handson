@@ -1,6 +1,7 @@
 import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
 import { waitUntilWaitingForLock } from '@test/helpers/lock'
+import { createPaidPurchase } from '@test/helpers/purchase'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
@@ -41,6 +42,7 @@ describe('付与行の直接ロックとデッドロック', () => {
         {
           userId: user.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, user.id),
           amount: 500,
           remaining: 500,
           grantMonth: null,

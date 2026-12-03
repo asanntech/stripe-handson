@@ -1,0 +1,1 @@
+ALTER TABLE "credit_grants" ADD CONSTRAINT "credit_grants_purchase_has_purchase" CHECK (("credit_grants"."source" = 'purchase') = ("credit_grants"."purchase_id" IS NOT NULL));

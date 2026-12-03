@@ -1,9 +1,10 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { createPaidPurchase } from '@test/helpers/purchase'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
 import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
-import { creditGrants, users } from '@/infrastructure/db/schema'
+import { creditGrants, purchases, users } from '@/infrastructure/db/schema'
 
 describe('CreditGrantRepository: 月次付与の作成', () => {
   const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
@@ -43,6 +44,56 @@ describe('CreditGrantRepository: 月次付与の作成', () => {
   })
 })
 
+describe('CreditGrantRepository: 購入分の付与の作成', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('購入分の付与を作成したとき 有償・失効なしの付与として 購入を指し 指定した付与額・残量で保存される', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [purchase] = await db
+      .insert(purchases)
+      .values({
+        userId: alice.id,
+        idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+        status: 'paid',
+        packId: 'small',
+        credits: 500,
+        amountJpy: 500,
+      })
+      .returning()
+    if (!purchase) throw new Error('準備: purchases の INSERT が行を返しませんでした')
+
+    // 残量は付与額から未精算の相殺額を引いた値（相殺がなければ付与額と同じ）
+    const created = await createCreditGrantRepository(db).createPurchase({
+      userId: alice.id,
+      purchaseId: purchase.id,
+      amount: 500,
+      remaining: 490,
+    })
+
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({
+        id: created.id,
+        userId: alice.id,
+        source: 'purchase',
+        purchaseId: purchase.id,
+        amount: 500,
+        remaining: 490,
+        grantMonth: null,
+        expiresAt: null,
+      }),
+    ])
+  })
+})
+
 describe('CreditGrantRepository: 有効な付与の取得', () => {
   const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
 
@@ -67,6 +118,7 @@ describe('CreditGrantRepository: 有効な付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 500,
           remaining: 500,
           grantMonth: null,
@@ -76,6 +128,7 @@ describe('CreditGrantRepository: 有効な付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 300,
           remaining: 200,
           grantMonth: null,
@@ -105,6 +158,7 @@ describe('CreditGrantRepository: 有効な付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 100,
           remaining: 0,
           grantMonth: null,
@@ -248,6 +302,7 @@ describe('CreditGrantRepository: 失効した付与の取得', () => {
         {
           userId: alice.id,
           source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
           amount: 500,
           remaining: 500,
           grantMonth: null,

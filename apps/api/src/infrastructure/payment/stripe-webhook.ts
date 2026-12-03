@@ -1,0 +1,53 @@
+import Stripe from 'stripe'
+import { err, ok, type Result } from '@/domain/result'
+import type {
+  InvalidSignatureError,
+  PaymentEvent,
+  ReceivedStripeEvent,
+  StripeWebhook,
+} from '@/usecases/ports/stripe-webhook'
+
+// Stripe Webhook の署名を検証する（署名は raw body に対して計算されるため、パース前の文字列を渡す）
+export class StripeWebhookVerifier implements StripeWebhook {
+  constructor(
+    private readonly stripe: Stripe,
+    private readonly options: { secret: string },
+  ) {}
+
+  verify({
+    rawBody,
+    signature,
+  }: {
+    rawBody: string
+    signature: string | null
+  }): Result<ReceivedStripeEvent, InvalidSignatureError> {
+    if (signature === null) return err({ type: 'invalid_signature' })
+    try {
+      const event = this.stripe.webhooks.constructEvent(rawBody, signature, this.options.secret)
+      return ok({ eventId: event.id, type: event.type, payload: event })
+    } catch (error) {
+      // 署名が合わないのは Stripe 以外からのリクエストや改ざんで、想定内（400）。それ以外の例外はバグなので投げる
+      if (error instanceof Stripe.errors.StripeSignatureVerificationError) {
+        return err({ type: 'invalid_signature' })
+      }
+      throw error
+    }
+  }
+  toPaymentEvent({ type, payload }: { type: string; payload: unknown }): PaymentEvent {
+    if (type !== 'checkout.session.completed') return { type: 'ignored' }
+    // 署名を検証して保存したイベントなので、Stripe のイベントの形をしている
+    const session = (payload as Stripe.CheckoutSessionCompletedEvent).data.object
+    // 購入 ID を記録せずに作ったセッション（このアプリ以外で作ったものなど）はバグか設定ミスなので、例外にする
+    if (session.client_reference_id === null) {
+      throw new Error(`Checkout Session ${session.id} に購入 ID（client_reference_id）がありません`)
+    }
+    // 入金前の完了（コンビニ払いなどの非同期決済）は付与しない。支払い方法はカードに限っているので来ないはずだが、
+    // 来たら例外にしてリトライ・隔離に回し、気づけるようにする（黙って付与すると、入金のないクレジットが残る）
+    if (session.payment_status !== 'paid') {
+      throw new Error(
+        `Checkout Session ${session.id} は支払いが済んでいません（payment_status: ${session.payment_status}）`,
+      )
+    }
+    return { type: 'checkout_completed', purchaseId: session.client_reference_id }
+  }
+}

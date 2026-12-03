@@ -2,7 +2,9 @@ import { sql } from 'drizzle-orm'
 import {
   check,
   date,
+  index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -145,17 +147,26 @@ export const creditGrants = pgTable(
     grantMonth: date({ mode: 'string' }),
     // 失効日時。購入分は失効しないので null
     expiresAt: timestamp({ withTimezone: true }),
+    // 購入分の付与の元になった購入。無償付与は null
+    purchaseId: uuid().references(() => purchases.id),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     // 無償付与はユーザーごとに月 1 回だけ（二重付与を止める最後の砦）。購入分は grant_month が null なので対象外
     unique('credit_grants_user_id_grant_month_unique').on(t.userId, t.grantMonth),
+    // 購入 1 件につき付与は 1 つだけ（二重付与を止める最後の砦）。無償付与は purchase_id が null なので対象外
+    unique('credit_grants_purchase_id_unique').on(t.purchaseId),
     // 残量は付与額を超えず、0 未満にもしない（足りない分は未精算として残高をマイナスにする）
     check(
       'credit_grants_remaining_within_amount',
       sql`${t.remaining} >= 0 AND ${t.remaining} <= ${t.amount}`,
     ),
     // 無償付与は付与月と失効日時を必ず持つ（付与月がないと月 1 回のユニーク制約が効かず、失効日時がないと失効しない）
+    // 購入分の付与だけが購入を指し、必ず指す（指さないと、どの購入の付与か追えず UNIQUE (purchase_id) も効かない）
+    check(
+      'credit_grants_purchase_has_purchase',
+      sql`(${t.source} = 'purchase') = (${t.purchaseId} IS NOT NULL)`,
+    ),
     check(
       'credit_grants_monthly_free_has_period',
       sql`${t.source} <> 'monthly_free' OR (${t.grantMonth} IS NOT NULL AND ${t.expiresAt} IS NOT NULL)`,
@@ -183,7 +194,7 @@ export const creditBalances = pgTable(
   ],
 )
 
-// 台帳の記録の種類。monthly_grant: 月次の無償付与 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消（購入・返金などは使う章で足す）
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / purchase: 購入 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消（返金などは使う章で足す）
 export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'monthly_grant',
   'consumption',
@@ -196,6 +207,8 @@ export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'settlement',
   // 未精算の解消: 相殺した分の未精算を打ち消す（付与なし。正の値）
   'overdraft_settled',
+  // 購入: プリペイド購入による付与（購入分の付与を指す。正の値）
+  'purchase',
 ])
 
 // 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）
@@ -224,8 +237,8 @@ export const creditLedgerEntries = pgTable(
   ],
 )
 
-// 購入の状態。pending: 未決済（Checkout Session の作成前後。支払済み・返金などは使う章で足す）
-export const purchaseStatus = pgEnum('purchase_status', ['pending'])
+// 購入の状態。pending: 未決済（Checkout Session の作成前後）/ paid: 支払済み（Checkout の決済完了を Webhook で受けた）（返金などは使う章で足す）
+export const purchaseStatus = pgEnum('purchase_status', ['pending', 'paid'])
 
 // 購入。決済の正本は Stripe で、これはその写し（plan.md「目的」）。
 // Checkout Session を作る前に作り、purchase.id を Stripe 側の Idempotency-Key にする
@@ -251,10 +264,47 @@ export const purchases = pgTable(
   // 同じユーザーの同じ冪等キーは同じ購入（再送の判定は、先に SELECT せずこの制約で行う）。キーの名前空間はユーザーごと
   (t) => [
     unique('purchases_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey),
+    // Checkout Session 1 つは購入 1 件のもの（Webhook は client_reference_id で購入を引くが、セッションの取り違えを止める最後の砦）
+    unique('purchases_checkout_session_id_unique').on(t.checkoutSessionId),
     // Checkout Session の ID と URL は両方あるか両方ないか（片方だけだと「未保存」と読まれ、Stripe を呼び直してしまう）
     check(
       'purchases_checkout_session_complete',
       sql`(${t.checkoutSessionId} IS NULL) = (${t.checkoutUrl} IS NULL)`,
     ),
+  ],
+)
+
+// 受信箱のイベントの状態。pending: 未処理 / processed: 処理済み（処理対象外の種類も含む）/
+// quarantined: 隔離（失敗が上限に達したので、ワーカーはもう取得しない。原因を調べて手で再処理する）
+export const stripeEventStatus = pgEnum('stripe_event_status', [
+  'pending',
+  'processed',
+  'quarantined',
+])
+
+// Webhook の受信箱。受信では署名を検証して保存するだけにし、業務処理はワーカーが行う（plan.md「Webhook 受信箱」）
+export const stripeEvents = pgTable(
+  'stripe_events',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    // Stripe のイベント ID（evt_...）
+    eventId: text().notNull(),
+    type: text().notNull(),
+    // イベント本体（Stripe から届いたまま。処理時に種類ごとに必要な値を取り出す）
+    payload: jsonb().notNull(),
+    status: stripeEventStatus().notNull(),
+    // 処理済みにした日時。未処理なら null
+    processedAt: timestamp({ withTimezone: true }),
+    // 処理に失敗した回数と、最後の失敗の内容（調査用）。失敗するたびに別の Tx で記録する
+    attempts: integer().notNull().default(0),
+    lastError: text(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  // Stripe は同じイベントを再送する（200 を受け取れなかったときなど）。1 イベント 1 行にして二重処理を防ぐ
+  (t) => [
+    unique('stripe_events_event_id_unique').on(t.eventId),
+    // ワーカーが未処理を受信順に取得するための部分インデックス。処理済み・隔離は対象外なので、
+    // イベントが溜まっても未処理の分だけの大きさに収まる
+    index('stripe_events_pending_idx').on(t.createdAt, t.id).where(sql`${t.status} = 'pending'`),
   ],
 )

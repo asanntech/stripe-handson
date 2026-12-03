@@ -56,6 +56,8 @@ describe('StripePaymentGateway', () => {
     expect(body.get('metadata[purchase_id]')).toBe('purchase-1')
     expect(body.get('line_items[0][price_data][unit_amount]')).toBe('500')
     expect(body.get('line_items[0][price_data][currency]')).toBe('jpy')
+    // 支払い方法はカードだけ（非同期決済で、入金前に完了イベントが届かないようにする）
+    expect(body.get('allowed_payment_method_types[0]')).toBe('card')
   })
 
   it.each([
