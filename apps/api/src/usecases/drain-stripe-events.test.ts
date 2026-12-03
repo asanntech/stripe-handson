@@ -17,19 +17,35 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
   const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
 
   // 依存は本物のリポジトリ（実 PostgreSQL）を渡す（.claude/rules/testing.md）
-  const drain = () =>
-    drainStripeEvents({
-      stripeWebhook: new StripeWebhookVerifier(new Stripe('sk_test_dummy'), {
-        secret: 'whsec_test_secret',
-      }),
-      tx: createTransactionManager(db, (t) => ({
-        stripeEvents: createStripeEventInboxRepository(t),
-        purchases: createPurchaseRepository(t),
-        creditBalances: createCreditBalanceRepository(t),
-        creditGrants: createCreditGrantRepository(t),
-        creditLedger: createCreditLedgerRepository(t),
-      })),
+  // onProcess を渡すと、イベントを 1 件処理するたびに（Tx の中で）呼ぶ（停止のシグナルのテスト用）
+  const drain = (options: { signal?: AbortSignal; onProcess?: () => void } = {}) => {
+    const verifier = new StripeWebhookVerifier(new Stripe('sk_test_dummy'), {
+      secret: 'whsec_test_secret',
     })
+    const { onProcess } = options
+    return drainStripeEvents(
+      {
+        stripeWebhook:
+          onProcess === undefined
+            ? verifier
+            : {
+                verify: (request) => verifier.verify(request),
+                toPaymentEvent: (event) => {
+                  onProcess()
+                  return verifier.toPaymentEvent(event)
+                },
+              },
+        tx: createTransactionManager(db, (t) => ({
+          stripeEvents: createStripeEventInboxRepository(t),
+          purchases: createPurchaseRepository(t),
+          creditBalances: createCreditBalanceRepository(t),
+          creditGrants: createCreditGrantRepository(t),
+          creditLedger: createCreditLedgerRepository(t),
+        })),
+      },
+      options.signal === undefined ? {} : { signal: options.signal },
+    )
+  }
 
   beforeEach(async () => {
     await truncateAllTables(db)
@@ -100,6 +116,34 @@ describe('受信箱の未処理をまとめて処理する（drainStripeEvents�
       expect.arrayContaining([
         { eventId: 'evt_test_1', status: 'pending', attempts: 1 },
         { eventId: 'evt_test_2', status: 'pending', attempts: 0 },
+      ]),
+    )
+  })
+
+  it('停止のシグナルを受けたとき 処理中の 1 件を終えたら、残りがあっても止まる', async () => {
+    await db.insert(stripeEvents).values(
+      ['evt_test_1', 'evt_test_2', 'evt_test_3'].map((eventId, i) => ({
+        eventId,
+        type: 'customer.created',
+        payload: { id: eventId, type: 'customer.created' },
+        status: 'pending' as const,
+        createdAt: new Date(Date.UTC(2026, 11, 1, 0, 0, i)),
+      })),
+    )
+    // 1 件目を処理している最中に、停止のシグナル（SIGTERM など）を受ける
+    const shutdown = new AbortController()
+
+    expect(await drain({ signal: shutdown.signal, onProcess: () => shutdown.abort() })).toEqual({
+      processed: 1,
+    })
+
+    expect(
+      (await db.select().from(stripeEvents)).map(({ eventId, status }) => ({ eventId, status })),
+    ).toEqual(
+      expect.arrayContaining([
+        { eventId: 'evt_test_1', status: 'processed' },
+        { eventId: 'evt_test_2', status: 'pending' },
+        { eventId: 'evt_test_3', status: 'pending' },
       ]),
     )
   })

@@ -39,7 +39,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 console.log(`Stripe event worker started (poll every ${POLL_INTERVAL_MS}ms)`)
 while (!shutdown.signal.aborted) {
-  const { processed } = await drainStripeEvents(deps)
+  const { processed } = await drainStripeEvents(deps, { signal: shutdown.signal })
   if (processed > 0) console.log(`processed ${processed} stripe event(s)`)
   await setTimeout(POLL_INTERVAL_MS, undefined, { signal: shutdown.signal }).catch(() => {})
 }
