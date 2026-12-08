@@ -65,6 +65,9 @@ const processInTransaction = async (
         if (paid !== null) await grantPurchasedCredits(grantRepos, { ...paid, purchaseId })
         break
       }
+      // 返金の反映は次の変更で足す。それまでは例外にしてリトライ・隔離に回す（黙って処理済みにすると、取り消すべきクレジットが残る）
+      case 'charge_refunded':
+        throw new Error('返金（charge.refunded）の処理はまだありません')
       // 処理対象外の種類は、何もせず処理済みにする（未処理のまま残すと、毎回取り直してしまう）
       case 'ignored':
         break

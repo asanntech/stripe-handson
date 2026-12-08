@@ -53,6 +53,50 @@ describe('Stripe Webhook の署名検証（StripeWebhookVerifier）', () => {
     ).toEqual({ type: 'ignored' })
   })
 
+  it('全額返金の charge.refunded を読み替えたとき 返金された支払いの ID を返す', () => {
+    // ダッシュボードで返金すると、返金された Charge を本体に持つイベントが届く（Charge は支払いの ID だけを持つ）
+    const payload = {
+      id: 'evt_test_2',
+      object: 'event',
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: 'ch_test_1',
+          object: 'charge',
+          payment_intent: 'pi_test_1',
+          amount: 500,
+          amount_refunded: 500,
+          refunded: true,
+        },
+      },
+    }
+
+    expect(verifier.toPaymentEvent({ type: 'charge.refunded', payload })).toEqual({
+      type: 'charge_refunded',
+      paymentIntentId: 'pi_test_1',
+    })
+  })
+
+  it('支払いの ID がない charge.refunded を読み替えたとき 例外にする（購入を引けないため）', () => {
+    const payload = {
+      id: 'evt_test_2',
+      object: 'event',
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: 'ch_test_1',
+          object: 'charge',
+          payment_intent: null,
+          amount: 500,
+          amount_refunded: 500,
+          refunded: true,
+        },
+      },
+    }
+
+    expect(() => verifier.toPaymentEvent({ type: 'charge.refunded', payload })).toThrow('ch_test_1')
+  })
+
   it('支払いの ID がない checkout.session.completed を読み替えたとき 例外にする（返金のときに購入を引けなくなるため）', () => {
     const payload = {
       id: 'evt_test_1',

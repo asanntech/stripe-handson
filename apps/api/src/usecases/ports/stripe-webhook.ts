@@ -13,9 +13,11 @@ export type InvalidSignatureError = { type: 'invalid_signature' }
 // 受信箱のイベントを、業務処理で扱う形に読み替えたもの（Stripe のイベントの形は infrastructure だけが知る）。
 // checkout_completed: Checkout の決済が完了した（purchaseId はセッション作成時に client_reference_id に記録した購入 ID。
 // paymentIntentId は支払いの ID で、返金のイベントから購入を引くために購入へ保存する）/
+// charge_refunded: 支払いが全額返金された（ダッシュボードでの返金。paymentIntentId で購入を引く）/
 // ignored: 処理対象外の種類
 export type PaymentEvent =
   | { type: 'checkout_completed'; purchaseId: string; paymentIntentId: string }
+  | { type: 'charge_refunded'; paymentIntentId: string }
   | { type: 'ignored' }
 
 // Stripe Webhook のポート。ユースケースはこのインターフェースだけに依存する
