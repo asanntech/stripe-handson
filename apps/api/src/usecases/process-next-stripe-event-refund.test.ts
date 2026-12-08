@@ -147,4 +147,38 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
       expect.objectContaining({ userId: purchase.userId, balance: 0 }),
     ])
   })
+
+  it('支払いの ID の購入がまだない（Checkout の完了より先に返金が届いた）とき 書き込みをロールバックし、試行回数と最後のエラーを記録して「未処理」のまま残す', async () => {
+    // Checkout の完了をまだ処理していない購入（支払いの ID が未保存）
+    const [user] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!user) throw new Error('準備: users の INSERT が行を返しませんでした')
+    const [purchase] = await db
+      .insert(purchases)
+      .values({
+        userId: user.id,
+        idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+        status: 'pending',
+        packId: 'small',
+        credits: 500,
+        amountJpy: 500,
+      })
+      .returning()
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+
+    expect(await processNext()).toBe('failed')
+
+    expect(await db.select().from(stripeEvents)).toEqual([
+      expect.objectContaining({
+        eventId: 'evt_test_2',
+        status: 'pending',
+        attempts: 1,
+        lastError: expect.stringContaining('pi_test_1'),
+        processedAt: null,
+      }),
+    ])
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({ id: purchase?.id, status: 'pending' }),
+    ])
+    expect(await db.select().from(creditLedgerEntries)).toEqual([])
+  })
 })
