@@ -194,7 +194,7 @@ export const creditBalances = pgTable(
   ],
 )
 
-// 台帳の記録の種類。monthly_grant: 月次の無償付与 / purchase: 購入 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消（返金などは使う章で足す）
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / purchase: 購入 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消 / refund: 返金
 export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'monthly_grant',
   'consumption',
@@ -209,6 +209,8 @@ export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'overdraft_settled',
   // 購入: プリペイド購入による付与（購入分の付与を指す。正の値）
   'purchase',
+  // 返金: ダッシュボードで返金された購入のクレジットを、その購入分の付与の残量から取り消す（付与を指す。負の値）
+  'refund',
 ])
 
 // 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）

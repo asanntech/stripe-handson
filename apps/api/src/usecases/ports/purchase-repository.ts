@@ -39,6 +39,8 @@ export interface PurchaseRepository {
     purchaseId: string
     paymentIntentId: string
   }): Promise<{ userId: string; credits: number } | null>
-  // 支払いの ID の購入を「返金済み」にする（ダッシュボードでの全額返金を Webhook で受けたとき）
-  markRefunded(paymentIntentId: string): Promise<void>
+  // 支払いの ID の購入を「返金済み」にし、取り消しに使う購入・購入者・クレジット数を返す（ダッシュボードでの全額返金を Webhook で受けたとき）
+  markRefunded(
+    paymentIntentId: string,
+  ): Promise<{ purchaseId: string; userId: string; credits: number }>
 }

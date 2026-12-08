@@ -7,7 +7,14 @@ import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balanc
 import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
 import { createCreditLedgerRepository } from '@/infrastructure/db/credit-ledger-repository'
 import { createPurchaseRepository } from '@/infrastructure/db/purchase-repository'
-import { purchases, stripeEvents, users } from '@/infrastructure/db/schema'
+import {
+  creditBalances,
+  creditGrants,
+  creditLedgerEntries,
+  purchases,
+  stripeEvents,
+  users,
+} from '@/infrastructure/db/schema'
 import { createStripeEventInboxRepository } from '@/infrastructure/db/stripe-event-inbox-repository'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { StripeWebhookVerifier } from '@/infrastructure/payment/stripe-webhook'
@@ -33,8 +40,15 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
       })),
     })
 
-  // Checkout の完了を処理済みの購入（支払いの ID を保存してある）
-  const createPaidPurchase = async () => {
+  // Checkout の完了を処理済みの購入（支払いの ID を保存してある）と、その購入分の付与・残高。
+  // 付与の残量と残高は、返金までにどれだけ使ったかで変える（既定は未使用）
+  const createPaidPurchase = async ({
+    remaining = 500,
+    balance = 500,
+  }: {
+    remaining?: number
+    balance?: number
+  } = {}) => {
     const [user] = await db.insert(users).values({ name: 'alice' }).returning()
     if (!user) throw new Error('準備: users の INSERT が行を返しませんでした')
     const [purchase] = await db
@@ -52,7 +66,19 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
       })
       .returning()
     if (!purchase) throw new Error('準備: purchases の INSERT が行を返しませんでした')
-    return purchase
+    const [grant] = await db
+      .insert(creditGrants)
+      .values({
+        userId: user.id,
+        source: 'purchase',
+        purchaseId: purchase.id,
+        amount: 500,
+        remaining,
+      })
+      .returning()
+    if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    await db.insert(creditBalances).values({ userId: user.id, balance })
+    return { purchase, grant }
   }
 
   // Stripe が送ってくる charge.refunded の形（全額返金。Charge は支払いの ID だけを持つ）
@@ -86,7 +112,7 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
   })
 
   it('支払済みの購入の charge.refunded を処理したとき 購入を「返金済み」にしてイベントを「処理済み」にする', async () => {
-    const purchase = await createPaidPurchase()
+    const { purchase } = await createPaidPurchase()
     await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
 
     expect(await processNext()).toBe('processed')
@@ -96,6 +122,29 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
     ])
     expect(await db.select().from(stripeEvents)).toEqual([
       expect.objectContaining({ eventId: 'evt_test_2', status: 'processed' }),
+    ])
+  })
+
+  it('charge.refunded を処理したとき 購入の付与の残量から購入のクレジット数を引いて台帳に返金を記録し、残高を減らす', async () => {
+    // 未使用の購入（付与の残量 500・残高 500）
+    const { purchase, grant } = await createPaidPurchase()
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+
+    expect(await processNext()).toBe('processed')
+
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: grant.id, amount: 500, remaining: 0 }),
+    ])
+    expect(await db.select().from(creditLedgerEntries)).toEqual([
+      expect.objectContaining({
+        userId: purchase.userId,
+        type: 'refund',
+        amount: -500,
+        creditGrantId: grant.id,
+      }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: 0 }),
     ])
   })
 })
