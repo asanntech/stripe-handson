@@ -59,12 +59,19 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
   },
 
   markRefunded: async (paymentIntentId) => {
+    // 支払済みのときだけ更新する（条件付き UPDATE）。同じ返金が 2 回届いても、更新できるのは 1 回だけ
     const [row] = await db
       .update(purchases)
       .set({ status: 'refunded' })
-      .where(eq(purchases.paymentIntentId, paymentIntentId))
+      .where(and(eq(purchases.paymentIntentId, paymentIntentId), eq(purchases.status, 'paid')))
       .returning({ purchaseId: purchases.id, userId: purchases.userId, credits: purchases.credits })
-    if (!row) throw new Error(`支払い ${paymentIntentId} の購入が見つかりません`)
-    return row
+    if (row) return row
+    // 更新できなかったのは、返金済みだったか、購入がないか（Checkout の完了より先に届いたなど。例外にしてリトライに回す）
+    const [existing] = await db
+      .select({ id: purchases.id })
+      .from(purchases)
+      .where(eq(purchases.paymentIntentId, paymentIntentId))
+    if (!existing) throw new Error(`支払い ${paymentIntentId} の購入が見つかりません`)
+    return null
   },
 })

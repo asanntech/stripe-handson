@@ -181,4 +181,26 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
     ])
     expect(await db.select().from(creditLedgerEntries)).toEqual([])
   })
+
+  it('返金済みの購入の charge.refunded が別のイベント（event_id 違い）で届いたとき クレジットを二重に取り消さず「処理済み」にする', async () => {
+    const { purchase } = await createPaidPurchase()
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+    expect(await processNext()).toBe('processed')
+    // 同じ返金の通知が、別のイベントとしてもう一度届く
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_3', 'pi_test_1'))
+
+    expect(await processNext()).toBe('processed')
+
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount }) => ({ type, amount })),
+    ).toEqual([{ type: 'refund', amount: -500 }])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: 0 }),
+    ])
+    expect(await db.select().from(stripeEvents)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ eventId: 'evt_test_3', status: 'processed' }),
+      ]),
+    )
+  })
 })

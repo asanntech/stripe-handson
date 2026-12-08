@@ -68,7 +68,8 @@ const processInTransaction = async (
       }
       case 'charge_refunded': {
         const refunded = await purchases.markRefunded(paymentEvent.paymentIntentId)
-        await refundPurchasedCredits(grantRepos, refunded)
+        // null なら返金済みで取り消しも済んでいるので、二重に取り消さない
+        if (refunded !== null) await refundPurchasedCredits(grantRepos, refunded)
         break
       }
       // 処理対象外の種類は、何もせず処理済みにする（未処理のまま残すと、毎回取り直してしまう）
