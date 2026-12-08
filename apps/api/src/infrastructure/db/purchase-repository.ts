@@ -57,4 +57,11 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
     if (!existing) throw new Error(`購入 ${purchaseId} が見つかりません`)
     return null
   },
+
+  markRefunded: async (paymentIntentId) => {
+    await db
+      .update(purchases)
+      .set({ status: 'refunded' })
+      .where(eq(purchases.paymentIntentId, paymentIntentId))
+  },
 })
