@@ -233,4 +233,31 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
       expect.objectContaining({ userId: purchase.userId, balance: -10 }),
     ])
   })
+
+  it('取り消せない分が超過上限を超えるとき 残高は −20 まで未精算にし、超えた分を切り捨てとして記録する', async () => {
+    // 500 のうち 480 を使った購入（付与の残量 20・残高 20）。取り消せない 480 をすべて未精算にすると残高 −460 で −20 を下回る
+    const { purchase, grant } = await createPaidPurchase({ remaining: 20, balance: 20 })
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+
+    expect(await processNext()).toBe('processed')
+
+    // 未精算は不足分の全量（−480）、切り捨ては戻す分（+460）。台帳の合計 −40 が残高の変化（20 → −20）と一致する
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount, creditGrantId }) => ({
+        type,
+        amount,
+        creditGrantId,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { type: 'refund', amount: -20, creditGrantId: grant.id },
+        { type: 'overdraft', amount: -480, creditGrantId: null },
+        { type: 'write_off', amount: 460, creditGrantId: null },
+      ]),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(3)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: -20 }),
+    ])
+  })
 })

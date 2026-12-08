@@ -1,3 +1,4 @@
+import { applyOverdraftLimit } from '@/domain/overdraft'
 import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-repository'
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { CreditLedgerRepository } from '@/usecases/ports/credit-ledger-repository'
@@ -40,5 +41,16 @@ export const refundPurchasedCredits = async (
       creditGrantId: null,
     })
   }
-  await creditBalances.updateBalance({ userId, balance: balance - credits })
+  // 残高は −超過上限 までしか下げない。超えた分は切り捨てとして戻す（消費と同じ。consume-credits.ts）。
+  // 台帳の合計（−credits + writtenOff = −charged）が残高の変化と一致する
+  const { charged, writtenOff } = applyOverdraftLimit({ balance, credits })
+  if (writtenOff > 0) {
+    await creditLedger.record({
+      userId,
+      type: 'write_off',
+      amount: writtenOff,
+      creditGrantId: null,
+    })
+  }
+  await creditBalances.updateBalance({ userId, balance: balance - charged })
 }
