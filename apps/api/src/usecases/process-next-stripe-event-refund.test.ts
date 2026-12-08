@@ -203,4 +203,34 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
       ]),
     )
   })
+
+  it('付与の残量が足りない（使用済みの購入が返金された）とき 残量だけを取り消し、足りない分を未精算として残高をマイナスにする', async () => {
+    // 500 のうち 10 を使った購入（付与の残量 490・残高 490）
+    const { purchase, grant } = await createPaidPurchase({ remaining: 490, balance: 490 })
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+
+    expect(await processNext()).toBe('processed')
+
+    // 付与の残量は 0 未満にしない
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: grant.id, remaining: 0 }),
+    ])
+    // 返金（付与を指す）で残量を、未精算（付与なし）で足りない分を記録する。合計は −500（残高の変化と一致）
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount, creditGrantId }) => ({
+        type,
+        amount,
+        creditGrantId,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { type: 'refund', amount: -490, creditGrantId: grant.id },
+        { type: 'overdraft', amount: -10, creditGrantId: null },
+      ]),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(2)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: -10 }),
+    ])
+  })
 })

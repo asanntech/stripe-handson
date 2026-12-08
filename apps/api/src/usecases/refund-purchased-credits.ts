@@ -18,15 +18,27 @@ export const refundPurchasedCredits = async (
   const grant = await creditGrants.findByPurchaseId(purchaseId)
   // 支払済みの購入には付与が必ずある（付与と支払済みへの遷移は同じ Tx）ため、ここに来たらバグ
   if (grant === null) throw new Error(`購入 ${purchaseId} の付与が見つかりません`)
+  // 付与の残量から取り消せるのは残っている分だけ（使用済みの購入が返金されたときは足りない）
+  const reversed = Math.min(grant.remaining, credits)
   await creditGrants.updateRemaining({
     grantId: grant.grantId,
-    remaining: grant.remaining - credits,
+    remaining: grant.remaining - reversed,
   })
   await creditLedger.record({
     userId,
     type: 'refund',
-    amount: -credits,
+    amount: -reversed,
     creditGrantId: grant.grantId,
   })
+  // 足りない分は未精算として全量を記録し、残高をマイナスにする（付与なし。次回の付与・購入で相殺する）
+  const shortfall = credits - reversed
+  if (shortfall > 0) {
+    await creditLedger.record({
+      userId,
+      type: 'overdraft',
+      amount: -shortfall,
+      creditGrantId: null,
+    })
+  }
   await creditBalances.updateBalance({ userId, balance: balance - credits })
 }
