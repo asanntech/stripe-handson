@@ -260,4 +260,52 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
       expect.objectContaining({ userId: purchase.userId, balance: -20 }),
     ])
   })
+
+  it('失効日時を過ぎた付与に残量があるとき（失効バッチ未実行）先に失効させてから 超過上限を判定する', async () => {
+    // 500 のうち 30 を使った購入（付与の残量 470）
+    const { purchase, grant } = await createPaidPurchase({ remaining: 470, balance: 500 })
+    // 前月の無償付与の残り 30 が、まだ失効処理されずに残高に含まれている（残高 500 = 470 + 30）
+    const [expired] = await db
+      .insert(creditGrants)
+      .values({
+        userId: purchase.userId,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 30,
+        grantMonth: '2026-10-01',
+        expiresAt: new Date('2026-10-31T15:00:00Z'),
+      })
+      .returning()
+    if (!expired) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+
+    expect(await processNext()).toBe('processed')
+
+    // 失効前の残高 500 のまま判定すると、返金後の残高 0 から あとの失効（−30）で −20 を下回ってしまう。
+    // 先に失効させた残高 470 から 500 を引くので、−20 を超える 10 を切り捨てる
+    expect(await db.select().from(creditGrants)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: expired.id, remaining: 0 }),
+        expect.objectContaining({ id: grant.id, remaining: 0 }),
+      ]),
+    )
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount, creditGrantId }) => ({
+        type,
+        amount,
+        creditGrantId,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { type: 'expiration', amount: -30, creditGrantId: expired.id },
+        { type: 'refund', amount: -470, creditGrantId: grant.id },
+        { type: 'overdraft', amount: -30, creditGrantId: null },
+        { type: 'write_off', amount: 10, creditGrantId: null },
+      ]),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(4)
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: -20 }),
+    ])
+  })
 })

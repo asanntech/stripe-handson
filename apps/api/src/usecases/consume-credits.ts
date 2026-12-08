@@ -1,8 +1,8 @@
 import { allocateConsumption } from '@/domain/allocation'
-import { applyOverdraftLimit } from '@/domain/overdraft'
 import type { CreditBalanceRepository } from '@/usecases/ports/credit-balance-repository'
 import type { CreditGrantRepository } from '@/usecases/ports/credit-grant-repository'
 import type { CreditLedgerRepository } from '@/usecases/ports/credit-ledger-repository'
+import { deductFromBalance } from './deduct-from-balance'
 import { expireOverdueGrants } from './expire-overdue-grants'
 
 export type ConsumptionRepositories = {
@@ -39,25 +39,5 @@ export const consumeCredits = async (
       creditGrantId: grantId,
     })
   }
-  // 付与の残量で足りなかった分は、未精算として全量を記録する（付与なし。次回の付与・購入で相殺する）
-  if (shortfall > 0) {
-    await creditLedger.record({
-      userId,
-      type: 'overdraft',
-      amount: -shortfall,
-      creditGrantId: null,
-    })
-  }
-  // 残高は −超過上限 までしか引かない。超えた分は切り捨てとして戻す（同時送信の合算で超えたとき）。
-  // 台帳の合計（−credits + writtenOff = −charged）が残高の変化と一致する
-  const { charged, writtenOff } = applyOverdraftLimit({ balance, credits })
-  if (writtenOff > 0) {
-    await creditLedger.record({
-      userId,
-      type: 'write_off',
-      amount: writtenOff,
-      creditGrantId: null,
-    })
-  }
-  await creditBalances.updateBalance({ userId, balance: balance - charged })
+  await deductFromBalance({ creditBalances, creditLedger }, { userId, balance, credits, shortfall })
 }
