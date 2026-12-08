@@ -389,4 +389,69 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
       ]),
     )
   })
+
+  it('購入の時点で未精算を相殺していた購入が返金されたとき 相殺で解消した未精算が元に戻る', async () => {
+    // 未精算 20（残高 −20）のユーザーが、500 クレジットの購入を決済する
+    const [user] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!user) throw new Error('準備: users の INSERT が行を返しませんでした')
+    await db.insert(creditBalances).values({ userId: user.id, balance: -20 })
+    const [purchase] = await db
+      .insert(purchases)
+      .values({
+        userId: user.id,
+        idempotencyKey: '6f1c1a4e-2a43-4f0e-9a52-3c2d1b0e8f11',
+        status: 'pending',
+        packId: 'small',
+        credits: 500,
+        amountJpy: 500,
+        checkoutSessionId: 'cs_test_1',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_test_1',
+      })
+      .returning()
+    if (!purchase) throw new Error('準備: purchases の INSERT が行を返しませんでした')
+    await db.insert(stripeEvents).values({
+      eventId: 'evt_test_1',
+      type: 'checkout.session.completed',
+      payload: {
+        id: 'evt_test_1',
+        object: 'event',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_test_1',
+            object: 'checkout.session',
+            client_reference_id: purchase.id,
+            payment_status: 'paid',
+            payment_intent: 'pi_test_1',
+          },
+        },
+      },
+      status: 'pending',
+    })
+    // 決済の完了で、未精算 20 を購入の付与から相殺する（付与の残量 480・残高 480）
+    expect(await processNext()).toBe('processed')
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+
+    expect(await processNext()).toBe('processed')
+
+    // 付与からは残量 480 を取り消し、返金されたクレジットで払っていた未精算 20 は未精算に戻る（残高 −20）
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount }) => ({ type, amount })),
+    ).toEqual(
+      expect.arrayContaining([
+        { type: 'purchase', amount: 500 },
+        { type: 'settlement', amount: -20 },
+        { type: 'overdraft_settled', amount: 20 },
+        { type: 'refund', amount: -480 },
+        { type: 'overdraft', amount: -20 },
+      ]),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(5)
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ purchaseId: purchase.id, remaining: 0 }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: user.id, balance: -20 }),
+    ])
+  })
 })
