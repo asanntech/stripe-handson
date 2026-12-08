@@ -77,6 +77,27 @@ describe('Stripe Webhook の署名検証（StripeWebhookVerifier）', () => {
     })
   })
 
+  it('部分返金の charge.refunded を読み替えたとき 例外にする（全額返金だけの運用から外れた操作に、隔離で気づけるようにする）', () => {
+    // ダッシュボードで金額を指定して一部だけ返金すると、refunded: false のまま charge.refunded が届く
+    const payload = {
+      id: 'evt_test_2',
+      object: 'event',
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: 'ch_test_1',
+          object: 'charge',
+          payment_intent: 'pi_test_1',
+          amount: 500,
+          amount_refunded: 200,
+          refunded: false,
+        },
+      },
+    }
+
+    expect(() => verifier.toPaymentEvent({ type: 'charge.refunded', payload })).toThrow('ch_test_1')
+  })
+
   it('支払いの ID がない charge.refunded を読み替えたとき 例外にする（購入を引けないため）', () => {
     const payload = {
       id: 'evt_test_2',

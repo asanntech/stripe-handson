@@ -74,5 +74,12 @@ const toChargeRefunded = (charge: Stripe.Charge): PaymentEvent => {
   if (typeof charge.payment_intent !== 'string') {
     throw new Error(`Charge ${charge.id} に支払いの ID（payment_intent）がありません`)
   }
+  // 運用は全額返金だけ（未使用の購入を全額返す）。部分返金は取り消すクレジットを決めていないので反映せず、
+  // 例外にしてリトライ・隔離に回し、人が気づけるようにする（部分返金でも charge.refunded は届き、refunded が false のまま）
+  if (!charge.refunded) {
+    throw new Error(
+      `Charge ${charge.id} は部分返金です（amount: ${charge.amount}, amount_refunded: ${charge.amount_refunded}）`,
+    )
+  }
   return { type: 'charge_refunded', paymentIntentId: charge.payment_intent }
 }
