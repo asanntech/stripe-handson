@@ -1,7 +1,10 @@
+import { createBarrier } from '@test/helpers/barrier'
 import { truncateAllTables } from '@test/helpers/database'
+import { waitUntilAnyWaitingForLock } from '@test/helpers/lock'
 import Stripe from 'stripe'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
+import { ok } from '@/domain/result'
 import { createDb } from '@/infrastructure/db/client'
 import { createCreditBalanceRepository } from '@/infrastructure/db/credit-balance-repository'
 import { createCreditGrantRepository } from '@/infrastructure/db/credit-grant-repository'
@@ -18,6 +21,7 @@ import {
 import { createStripeEventInboxRepository } from '@/infrastructure/db/stripe-event-inbox-repository'
 import { createTransactionManager } from '@/infrastructure/db/transaction-manager'
 import { StripeWebhookVerifier } from '@/infrastructure/payment/stripe-webhook'
+import { consumeCredits } from './consume-credits'
 import { processNextStripeEvent } from './process-next-stripe-event'
 
 // ダッシュボードでの返金（charge.refunded）の処理。運営者が Stripe で全額返金したあと、受信箱のワーカーがアプリに反映する
@@ -307,5 +311,57 @@ describe('受信箱のイベントの処理: 返金（processNextStripeEvent）'
     expect(await db.select().from(creditBalances)).toEqual([
       expect.objectContaining({ userId: purchase.userId, balance: -20 }),
     ])
+  })
+
+  it('バリアで消費の Tx（A）が残高行をロック中に charge.refunded（B）を処理したとき B は A のコミットを待ち、消費後の残量から取り消す', async () => {
+    // 未使用の購入（付与の残量 500・残高 500）
+    const { purchase, grant } = await createPaidPurchase()
+    await db.insert(stripeEvents).values(chargeRefunded('evt_test_2', 'pi_test_1'))
+    const aRead = createBarrier()
+
+    // A: 10 クレジットの消費（応答の完了）。付与を読んだあと、B が残高行のロック待ちに入るのを確かめてからコミットする
+    const consumptionA = createTransactionManager(db, (t) => {
+      const creditGrantsA = createCreditGrantRepository(t)
+      return {
+        creditBalances: createCreditBalanceRepository(t),
+        creditGrants: {
+          ...creditGrantsA,
+          findActive: async (key: { userId: string; at: Date }) => {
+            const grants = await creditGrantsA.findActive(key)
+            aRead.open()
+            await waitUntilAnyWaitingForLock(db)
+            return grants
+          },
+        },
+        creditLedger: createCreditLedgerRepository(t),
+      }
+    }).run(async (repos) =>
+      ok(await consumeCredits(repos, { userId: purchase.userId, credits: 10, at: new Date() })),
+    )
+    // B: A が読んだあとに始める。残高行で A のコミットを待ってから、付与の残量を読んで取り消す
+    const refundB = (async () => {
+      await aRead.wait()
+      return processNext()
+    })()
+    const [, resultB] = await Promise.all([consumptionA, refundB])
+
+    // 消費後の残量 490 を取り消し、使われた 10 は未精算（500 − 10 − 500 = −10）。
+    // ロックがないと、B が消費前の残量 500 を読んで取り消し、A の消費（残量・残高の上書き）と食い違う
+    expect(resultB).toBe('processed')
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: grant.id, remaining: 0 }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: purchase.userId, balance: -10 }),
+    ])
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount }) => ({ type, amount })),
+    ).toEqual(
+      expect.arrayContaining([
+        { type: 'consumption', amount: -10 },
+        { type: 'refund', amount: -490 },
+        { type: 'overdraft', amount: -10 },
+      ]),
+    )
   })
 })
