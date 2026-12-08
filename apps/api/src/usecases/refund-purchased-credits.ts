@@ -31,16 +31,19 @@ export const refundPurchasedCredits = async (
   if (grant === null) throw new Error(`購入 ${purchaseId} の付与が見つかりません`)
   // 付与の残量から取り消せるのは残っている分だけ（使用済みの購入が返金されたときは足りない）
   const reversed = Math.min(grant.remaining, credits)
-  await creditGrants.updateRemaining({
-    grantId: grant.grantId,
-    remaining: grant.remaining - reversed,
-  })
-  await creditLedger.record({
-    userId,
-    type: 'refund',
-    amount: -reversed,
-    creditGrantId: grant.grantId,
-  })
+  // 使い切った購入では取り消す分がないので、金額 0 の返金を記録しない（失効・未精算・切り捨てと同じ）
+  if (reversed > 0) {
+    await creditGrants.updateRemaining({
+      grantId: grant.grantId,
+      remaining: grant.remaining - reversed,
+    })
+    await creditLedger.record({
+      userId,
+      type: 'refund',
+      amount: -reversed,
+      creditGrantId: grant.grantId,
+    })
+  }
   // 足りない分は未精算、−超過上限 を超える分は切り捨てにして、残高を下げる
   await deductFromBalance(
     { creditBalances, creditLedger },
