@@ -41,11 +41,11 @@ export const createPurchaseRepository = (db: DbExecutor): PurchaseRepository => 
       .where(eq(purchases.id, purchaseId))
   },
 
-  markPaid: async (purchaseId) => {
+  markPaid: async ({ purchaseId, paymentIntentId }) => {
     // 未決済のときだけ更新する（条件付き UPDATE）。同じ購入の完了が 2 回届いても、更新できるのは 1 回だけ
     const [row] = await db
       .update(purchases)
-      .set({ status: 'paid' })
+      .set({ status: 'paid', paymentIntentId })
       .where(and(eq(purchases.id, purchaseId), eq(purchases.status, 'pending')))
       .returning({ userId: purchases.userId, credits: purchases.credits })
     if (row) return row

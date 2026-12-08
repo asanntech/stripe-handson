@@ -59,8 +59,8 @@ const processInTransaction = async (
     const paymentEvent = deps.stripeWebhook.toPaymentEvent(event)
     switch (paymentEvent.type) {
       case 'checkout_completed': {
-        const { purchaseId } = paymentEvent
-        const paid = await purchases.markPaid(purchaseId)
+        const { purchaseId, paymentIntentId } = paymentEvent
+        const paid = await purchases.markPaid({ purchaseId, paymentIntentId })
         // null なら支払済みで付与も済んでいるので、二重に付与しない
         if (paid !== null) await grantPurchasedCredits(grantRepos, { ...paid, purchaseId })
         break

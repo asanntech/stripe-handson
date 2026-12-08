@@ -1,0 +1,1 @@
+ALTER TABLE "purchases" ADD COLUMN "payment_intent_id" text;

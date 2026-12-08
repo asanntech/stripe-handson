@@ -259,6 +259,9 @@ export const purchases = pgTable(
     // Checkout Session。作成前や、作成がタイムアウトして結果を受け取れなかったときは null
     checkoutSessionId: text(),
     checkoutUrl: text(),
+    // 支払い（Stripe の Payment Intent）の ID。Checkout の完了を Webhook で受けたときに保存する（未決済なら null）。
+    // 返金（charge.refunded）は支払いの ID しか持たないので、これで購入を引く
+    paymentIntentId: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   // 同じユーザーの同じ冪等キーは同じ購入（再送の判定は、先に SELECT せずこの制約で行う）。キーの名前空間はユーザーごと
