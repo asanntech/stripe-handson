@@ -53,6 +53,14 @@ export const createCreditGrantRepository = (db: DbExecutor): CreditGrantReposito
         ),
       ),
 
+  findByPurchaseId: async (purchaseId) => {
+    const [row] = await db
+      .select({ grantId: creditGrants.id, remaining: creditGrants.remaining })
+      .from(creditGrants)
+      .where(eq(creditGrants.purchaseId, purchaseId))
+    return row ?? null
+  },
+
   updateRemaining: async ({ grantId, remaining }) => {
     await db.update(creditGrants).set({ remaining }).where(eq(creditGrants.id, grantId))
   },

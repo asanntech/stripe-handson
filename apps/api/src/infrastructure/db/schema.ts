@@ -194,7 +194,7 @@ export const creditBalances = pgTable(
   ],
 )
 
-// 台帳の記録の種類。monthly_grant: 月次の無償付与 / purchase: 購入 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消（返金などは使う章で足す）
+// 台帳の記録の種類。monthly_grant: 月次の無償付与 / purchase: 購入 / consumption: 応答の完了による消費 / expiration: 失効 / overdraft: 未精算 / write_off: 切り捨て / settlement: 相殺 / overdraft_settled: 未精算の解消 / refund: 返金
 export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'monthly_grant',
   'consumption',
@@ -209,6 +209,8 @@ export const creditLedgerEntryType = pgEnum('credit_ledger_entry_type', [
   'overdraft_settled',
   // 購入: プリペイド購入による付与（購入分の付与を指す。正の値）
   'purchase',
+  // 返金: ダッシュボードで返金された購入のクレジットを、その購入分の付与の残量から取り消す（付与を指す。負の値）
+  'refund',
 ])
 
 // 台帳。追記のみで、残高の増減を付与ごとに 1 行ずつ記録する（plan.md「テーブル」）
@@ -237,8 +239,9 @@ export const creditLedgerEntries = pgTable(
   ],
 )
 
-// 購入の状態。pending: 未決済（Checkout Session の作成前後）/ paid: 支払済み（Checkout の決済完了を Webhook で受けた）（返金などは使う章で足す）
-export const purchaseStatus = pgEnum('purchase_status', ['pending', 'paid'])
+// 購入の状態。pending: 未決済（Checkout Session の作成前後）/ paid: 支払済み（Checkout の決済完了を Webhook で受けた）/
+// refunded: 返金済み（ダッシュボードでの全額返金を Webhook で受けた）
+export const purchaseStatus = pgEnum('purchase_status', ['pending', 'paid', 'refunded'])
 
 // 購入。決済の正本は Stripe で、これはその写し（plan.md「目的」）。
 // Checkout Session を作る前に作り、purchase.id を Stripe 側の Idempotency-Key にする
@@ -259,6 +262,9 @@ export const purchases = pgTable(
     // Checkout Session。作成前や、作成がタイムアウトして結果を受け取れなかったときは null
     checkoutSessionId: text(),
     checkoutUrl: text(),
+    // 支払い（Stripe の Payment Intent）の ID。Checkout の完了を Webhook で受けたときに保存する（未決済なら null）。
+    // 返金（charge.refunded）は支払いの ID しか持たないので、これで購入を引く
+    paymentIntentId: text(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   // 同じユーザーの同じ冪等キーは同じ購入（再送の判定は、先に SELECT せずこの制約で行う）。キーの名前空間はユーザーごと
@@ -266,6 +272,8 @@ export const purchases = pgTable(
     unique('purchases_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey),
     // Checkout Session 1 つは購入 1 件のもの（Webhook は client_reference_id で購入を引くが、セッションの取り違えを止める最後の砦）
     unique('purchases_checkout_session_id_unique').on(t.checkoutSessionId),
+    // 支払い 1 つは購入 1 件のもの（返金は支払いの ID で購入を引くので、取り違えを止める最後の砦）
+    unique('purchases_payment_intent_id_unique').on(t.paymentIntentId),
     // Checkout Session の ID と URL は両方あるか両方ないか（片方だけだと「未保存」と読まれ、Stripe を呼び直してしまう）
     check(
       'purchases_checkout_session_complete',

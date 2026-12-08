@@ -27,23 +27,115 @@ describe('Stripe Webhook の署名検証（StripeWebhookVerifier）', () => {
     })
   })
 
-  it('checkout.session.completed を読み替えたとき セッションに記録した購入 ID を返し、それ以外の種類は対象外にする', () => {
+  it('checkout.session.completed を読み替えたとき セッションに記録した購入 ID と支払いの ID を返し、それ以外の種類は対象外にする', () => {
     const payload = {
       id: 'evt_test_1',
       object: 'event',
       type: 'checkout.session.completed',
       data: {
-        object: { id: 'cs_test_1', client_reference_id: 'purchase-1', payment_status: 'paid' },
+        object: {
+          id: 'cs_test_1',
+          client_reference_id: 'purchase-1',
+          payment_status: 'paid',
+          payment_intent: 'pi_test_1',
+        },
       },
     }
 
     expect(verifier.toPaymentEvent({ type: 'checkout.session.completed', payload })).toEqual({
       type: 'checkout_completed',
       purchaseId: 'purchase-1',
+      // 返金（charge.refunded）は支払いの ID しか持たないので、購入を引けるよう取り出しておく
+      paymentIntentId: 'pi_test_1',
     })
     expect(
       verifier.toPaymentEvent({ type: 'customer.created', payload: { type: 'customer.created' } }),
     ).toEqual({ type: 'ignored' })
+  })
+
+  it('全額返金の charge.refunded を読み替えたとき 返金された支払いの ID を返す', () => {
+    // ダッシュボードで返金すると、返金された Charge を本体に持つイベントが届く（Charge は支払いの ID だけを持つ）
+    const payload = {
+      id: 'evt_test_2',
+      object: 'event',
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: 'ch_test_1',
+          object: 'charge',
+          payment_intent: 'pi_test_1',
+          amount: 500,
+          amount_refunded: 500,
+          refunded: true,
+        },
+      },
+    }
+
+    expect(verifier.toPaymentEvent({ type: 'charge.refunded', payload })).toEqual({
+      type: 'charge_refunded',
+      paymentIntentId: 'pi_test_1',
+    })
+  })
+
+  it('部分返金の charge.refunded を読み替えたとき 例外にする（全額返金だけの運用から外れた操作に、隔離で気づけるようにする）', () => {
+    // ダッシュボードで金額を指定して一部だけ返金すると、refunded: false のまま charge.refunded が届く
+    const payload = {
+      id: 'evt_test_2',
+      object: 'event',
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: 'ch_test_1',
+          object: 'charge',
+          payment_intent: 'pi_test_1',
+          amount: 500,
+          amount_refunded: 200,
+          refunded: false,
+        },
+      },
+    }
+
+    expect(() => verifier.toPaymentEvent({ type: 'charge.refunded', payload })).toThrow('ch_test_1')
+  })
+
+  it('支払いの ID がない charge.refunded を読み替えたとき 例外にする（購入を引けないため）', () => {
+    const payload = {
+      id: 'evt_test_2',
+      object: 'event',
+      type: 'charge.refunded',
+      data: {
+        object: {
+          id: 'ch_test_1',
+          object: 'charge',
+          payment_intent: null,
+          amount: 500,
+          amount_refunded: 500,
+          refunded: true,
+        },
+      },
+    }
+
+    expect(() => verifier.toPaymentEvent({ type: 'charge.refunded', payload })).toThrow('ch_test_1')
+  })
+
+  it('支払いの ID がない checkout.session.completed を読み替えたとき 例外にする（返金のときに購入を引けなくなるため）', () => {
+    const payload = {
+      id: 'evt_test_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_1',
+          client_reference_id: 'purchase-1',
+          payment_status: 'paid',
+          payment_intent: null,
+        },
+      },
+    }
+
+    expect(() => verifier.toPaymentEvent({ type: 'checkout.session.completed', payload })).toThrow(
+      'cs_test_1',
+    )
   })
 
   it('支払いが済んでいない checkout.session.completed を読み替えたとき 例外にする（付与させない）', () => {

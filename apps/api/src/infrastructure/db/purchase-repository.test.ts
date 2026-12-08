@@ -165,7 +165,9 @@ describe('PurchaseRepository: 支払済みへの遷移', () => {
     })
     if (!created.ok) throw new Error('準備: 購入を作れませんでした')
 
-    expect(await repository.markPaid(created.value.id)).toEqual({ userId: alice.id, credits: 500 })
+    expect(
+      await repository.markPaid({ purchaseId: created.value.id, paymentIntentId: 'pi_test_1' }),
+    ).toEqual({ userId: alice.id, credits: 500 })
 
     expect(await db.select().from(purchases)).toEqual([
       expect.objectContaining({ id: created.value.id, status: 'paid' }),

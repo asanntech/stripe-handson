@@ -267,6 +267,34 @@
       "when": 1796267484986,
       "tag": "0037_add_pending_stripe_events_index",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796716077027,
+      "tag": "0038_add_payment_intent_id_to_purchases",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796716313908,
+      "tag": "0039_add_unique_payment_intent_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796716978752,
+      "tag": "0040_add_refunded_to_purchase_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796717423921,
+      "tag": "0041_add_refund_to_credit_ledger_entry_type",
+      "breakpoints": true
     }
   ]
 }

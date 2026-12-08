@@ -33,7 +33,15 @@ export interface PurchaseRepository {
     purchaseId: string
     checkoutSession: CheckoutSession
   }): Promise<void>
-  // 未決済の購入を「支払済み」にし、付与に使う購入者とクレジット数（購入時点で固定したもの）を返す（Checkout の決済完了を Webhook で受けたとき）。
+  // 未決済の購入を「支払済み」にして支払いの ID を保存し、付与に使う購入者とクレジット数（購入時点で固定したもの）を返す（Checkout の決済完了を Webhook で受けたとき）。
   // すでに支払済みなら何もせず null を返す（同じ購入の完了が別のイベントで届いたとき）
-  markPaid(purchaseId: string): Promise<{ userId: string; credits: number } | null>
+  markPaid(payment: {
+    purchaseId: string
+    paymentIntentId: string
+  }): Promise<{ userId: string; credits: number } | null>
+  // 支払済みの購入（支払いの ID で引く）を「返金済み」にし、取り消しに使う購入・購入者・クレジット数を返す（ダッシュボードでの全額返金を Webhook で受けたとき）。
+  // すでに返金済みなら何もせず null を返す（同じ返金が別のイベントで届いたとき）
+  markRefunded(
+    paymentIntentId: string,
+  ): Promise<{ purchaseId: string; userId: string; credits: number } | null>
 }

@@ -5,10 +5,11 @@ export type NewCreditLedgerEntry = GrantLedgerEntry | UnsettledLedgerEntry
 
 // 付与を指す記録: 付与の残量も動く（付与を指す記録の合計 = credit_grants.remaining）
 // monthly_grant: 月次の無償付与（正）/ purchase: 購入（正）/ consumption: 消費（負）/ expiration: 失効（負）/
-// settlement: 相殺。付与のときに未精算分を付与の残量から差し引く（負）
+// settlement: 相殺。付与のときに未精算分を付与の残量から差し引く（負）/
+// refund: 返金。返金された購入のクレジットを、その購入分の付与の残量から取り消す（負）
 type GrantLedgerEntry = {
   userId: string
-  type: 'monthly_grant' | 'purchase' | 'consumption' | 'expiration' | 'settlement'
+  type: 'monthly_grant' | 'purchase' | 'consumption' | 'expiration' | 'settlement' | 'refund'
   amount: number
   creditGrantId: string
 }

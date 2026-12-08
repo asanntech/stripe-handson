@@ -51,10 +51,10 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
       ? repository
       : {
           ...repository,
-          markPaid: async (purchaseId) => {
+          markPaid: async (payment) => {
             pause.claimed.open()
             await pause.release.wait()
-            return repository.markPaid(purchaseId)
+            return repository.markPaid(payment)
           },
         }
 
@@ -92,6 +92,7 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
           object: 'checkout.session',
           client_reference_id: purchaseId,
           payment_status: 'paid',
+          payment_intent: 'pi_test_1',
         },
       },
     },
@@ -142,6 +143,17 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
     ])
     expect(await db.select().from(stripeEvents)).toEqual([
       expect.objectContaining({ eventId: 'evt_test_1', status: 'processed' }),
+    ])
+  })
+
+  it('checkout.session.completed を処理したとき 購入に支払いの ID を保存する（返金のイベントから購入を引くため）', async () => {
+    const purchase = await createPendingPurchase()
+    await db.insert(stripeEvents).values(checkoutCompleted('evt_test_1', purchase.id))
+
+    expect(await processNext()).toBe('processed')
+
+    expect(await db.select().from(purchases)).toEqual([
+      expect.objectContaining({ id: purchase.id, paymentIntentId: 'pi_test_1' }),
     ])
   })
 

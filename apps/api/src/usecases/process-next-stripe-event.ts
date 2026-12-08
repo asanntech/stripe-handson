@@ -4,6 +4,7 @@ import type { StripeEventInbox } from '@/usecases/ports/stripe-event-inbox'
 import type { StripeWebhook } from '@/usecases/ports/stripe-webhook'
 import type { TransactionManager } from '@/usecases/ports/transaction-manager'
 import { grantPurchasedCredits, type PurchaseGrantRepositories } from './grant-purchased-credits'
+import { refundPurchasedCredits } from './refund-purchased-credits'
 
 // 処理の失敗がこの回数に達したイベントは隔離する（直らない失敗で、同じイベントを処理し続けない）
 const MAX_STRIPE_EVENT_ATTEMPTS = 5
@@ -59,10 +60,18 @@ const processInTransaction = async (
     const paymentEvent = deps.stripeWebhook.toPaymentEvent(event)
     switch (paymentEvent.type) {
       case 'checkout_completed': {
-        const { purchaseId } = paymentEvent
-        const paid = await purchases.markPaid(purchaseId)
+        const { purchaseId, paymentIntentId } = paymentEvent
+        const paid = await purchases.markPaid({ purchaseId, paymentIntentId })
         // null なら支払済みで付与も済んでいるので、二重に付与しない
         if (paid !== null) await grantPurchasedCredits(grantRepos, { ...paid, purchaseId })
+        break
+      }
+      case 'charge_refunded': {
+        const refunded = await purchases.markRefunded(paymentEvent.paymentIntentId)
+        // null なら返金済みで取り消しも済んでいるので、二重に取り消さない
+        if (refunded !== null) {
+          await refundPurchasedCredits(grantRepos, { ...refunded, at: new Date() })
+        }
         break
       }
       // 処理対象外の種類は、何もせず処理済みにする（未処理のまま残すと、毎回取り直してしまう）
