@@ -77,9 +77,8 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
 | `credit_balances` | ユーザーごと 1 行。残高キャッシュ（マイナスの分が未精算額） | **ロックの起点**。`CHECK (balance >= -20)` |
 | `credit_grants` | クレジット付与（付与額・残量・有効期限・有償/無償・`source`: `monthly_free` / `purchase`。購入分は元の購入を `purchase_id` で指す） | 消費順 index、失効対象の部分 index、`UNIQUE (purchase_id)`、購入分だけが購入を指し必ず指す（CHECK）、`UNIQUE (user_id, grant_month)` |
 | `credit_ledger_entries` | 追記のみの台帳（付与・購入・消費・失効・未精算・切り捨て・返金・相殺） | 付与を指さない（`credit_grant_id` が NULL）のは未精算・切り捨て・未精算の解消だけ（CHECK）。付与を指す行の合計 = 付与の残量、付与を指さない行の合計 = −未精算額 |
-| `purchases` | 購入（未決済 → 支払済み → 返金…）。購入時点のパック・クレジット数・金額と、Checkout Session の ID・URL を持つ | `UNIQUE (user_id, idempotency_key)`、Checkout Session の ID と URL は両方あるか両方ないか（CHECK）、`UNIQUE (checkout_session_id)`（第 6 章） |
+| `purchases` | 購入（未決済 → 支払済み → 返金済み）。購入時点のパック・クレジット数・金額と、Checkout Session の ID・URL、支払いの ID（`payment_intent_id`。決済の完了時に保存）を持つ | `UNIQUE (user_id, idempotency_key)`、Checkout Session の ID と URL は両方あるか両方ないか（CHECK）、`UNIQUE (checkout_session_id)`（第 6 章）、`UNIQUE (payment_intent_id)`（第 7 章） |
 | `stripe_events` | Webhook 受信箱（Stripe のイベント ID・種類・本体（jsonb）・状態: 未処理 / 処理済み / 隔離・試行回数・最後のエラー） | `UNIQUE (event_id)`、未処理取得用の部分 index（`(created_at, id) WHERE status = 'pending'`） |
-| `outbox` | 外部 API 呼び出し依頼（返金など） | 未処理取得用の部分 index |
 
 不変条件: **`credit_balances.balance` = 有効な付与の残量合計 − 未精算額 = 台帳合計**（第 10 章で検証）。
 
@@ -105,6 +104,7 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
    - 購入はセッション作成時に記録した `client_reference_id`（= `purchase.id`）で引く（セッションの保存前にタイムアウトしたまま決済された購入も引ける）。
    - 「支払済み」への遷移は未決済のときだけの条件付き UPDATE。同じ購入の完了が別のイベント（event_id 違い）で届いても、付与は 1 回だけ（すり抜けたら `UNIQUE (purchase_id)` で止まる）。
    - 付与の Tx でも最初に残高行を `FOR UPDATE` する。相殺は月次付与と同じく、付与の残量から差し引き、台帳に `settlement` と `overdraft_settled` を記録する。
+   - セッションの支払いの ID（`payment_intent`）を購入に保存する（返金のイベントは支払いの ID しか持たないため）。
 
 ### Webhook 受信箱
 
@@ -112,15 +112,19 @@ Stripe と連携した「トークン消費型 AI チャット」を題材に網
   署名ヘッダーがない・署名が合わないときは 400（ログに出さない）、保存の想定外のエラーは 500（ログに出す。Stripe が再送する）。
 - ワーカー（API サーバーとは別プロセス。`src/worker.ts`、`pnpm worker`）: 1 秒ごとに、未処理がなくなるまで 1 件ずつ処理する。
   - 1 件ごとに Tx: `FOR UPDATE SKIP LOCKED` で未処理を受信順に 1 件取得 → 業務処理と「処理済み」更新を同一 Tx。複数起動しても同じイベントを二重に処理しない。
-  - Stripe のイベントの形はインフラ層（`StripeWebhook` ポートの実装）だけが知り、ワーカーは読み替えた結果（`checkout_completed` / 対象外）で分岐する。対象外の種類は何もせず処理済みにする。
+  - Stripe のイベントの形はインフラ層（`StripeWebhook` ポートの実装）だけが知り、ワーカーは読み替えた結果（`checkout_completed` / `charge_refunded` / 対象外）で分岐する。対象外の種類は何もせず処理済みにする。
 - 失敗: 処理の Tx をロールバックし、別の Tx で試行回数を +1・最後のエラーを記録して「未処理」のまま残す。その回の実行は止め、次の実行まで待つことをリトライの間隔にする。
   試行回数が **5 回** に達したら「隔離」にして取得対象から外す（再処理は手動）。
 
 ### 返金
 
-- **アプリ発**: 未使用分のみ。残高行・付与行をロックして残量を減らし、同一 Tx で `outbox` に返金依頼 →
-  ワーカーが冪等キー付きで Stripe Refund API を呼ぶ。
-- **ダッシュボード発**: `charge.refunded` を受けて残量を減らし、足りない分は未精算として扱う。
+- 返金はアプリから行わない。問い合わせを受けた運営者が Stripe のダッシュボードで **全額返金** し、`charge.refunded` を受信箱のワーカーで処理してアプリに反映する。
+  - 運用ルールは「未使用の購入だけ全額返金」。ただし Stripe はクレジットの使用状況を知らないので、ルールから外れた返金（確認漏れ・不正利用など）も届く。返金は取り消せないため、拒否せずに自動で反映する。
+- Tx: 購入を支払いの ID で引き、支払済みのときだけの条件付き UPDATE で「返金済み」へ遷移（同じ返金が別のイベントで届いても取り消しは 1 回）→
+  残高行 `FOR UPDATE` → 遅延失効 → 購入分の付与の残量から取り消す（台帳に `refund`。付与を指す・負）→
+  付与の残量で足りない分は未精算（`overdraft`）、残高が `-上限` を下回る分は切り捨て（`write_off`）。消費と同じ処理（`deductFromBalance`）を使う。
+- 部分返金（`charge.refunded` で `refunded: false`）は反映せず例外にし、リトライ・隔離で人が気づく。
+- 購入がまだ見つからない（Checkout の完了より先に届いた）ときは例外にしてリトライに回す。
 
 ## アーキテクチャ方針（クリーンアーキテクチャ）
 
@@ -196,7 +200,7 @@ DB 関連のバグを機械的に止めることを主目的とする。
 | 4 | ロック | 付与行の直接ロックで **デッドロック再現** → ロック順序統一 → 残高行起点の悲観ロック → TOCTOU / CHECK / max_tokens / 切り捨て。分離レベルは必要箇所で触れる |
 | 5 | 購入 | 自社 API の Idempotency-Key、Stripe 側の冪等キー、Checkout 作成タイムアウト時の不整合 |
 | 6 | Webhook 受信箱 | `SKIP LOCKED` ワーカー、リトライ・隔離、クレジット付与の一意性、未精算相殺 |
-| 7 | 返金 | Outbox パターン、Refund API の冪等性、ダッシュボード発返金 |
+| 7 | 返金 | ダッシュボード発の全額返金（`charge.refunded`）、支払いの ID での購入の特定、使用済みの返金の未精算・切り捨て、消費との競合 |
 | 8 | 失効バッチ | 部分インデックス、分割処理、消費との競合 |
 | 9 | 性能 | 大量シード、カーソル vs OFFSET、複合（列順）/ 部分 / INCLUDE、書き込みコスト、負荷中の auto_explain、ロック待ち観測 |
 | 10 | 整合性 | 不変条件の検証、負荷スクリプト |
@@ -243,7 +247,9 @@ DB 関連のバグを機械的に止めることを主目的とする。
 | Stripe 呼び出しの失敗の扱い | 通信の失敗・Stripe 側の 5xx・レート制限だけ想定内（503、同じキーで再送）。それ以外は例外（500） | すべて 503 | パラメーターの誤りや認証の失敗は再送しても直らないバグ・設定ミスなので、5xx のログで気づけるようにする |
 | 送信の冪等性 | `client_message_id` ＋ 課金 1 回 | ストリーム再開まで / 後付け | DB 学習に集中 |
 | メッセージのテーブル | 送信 `user_messages` と応答 `assistant_messages` に分割 | `messages` 1 テーブル ＋ role 列 / 1 ターン 1 行 | 役割ごとの列を NOT NULL にでき、拡張時も該当テーブルだけを触ればよい。「送信 1 回に応答 1 つ」を UNIQUE で保証できる |
-| 返金 | アプリ発（Outbox）＋ ダッシュボード発 | ダッシュボード発のみ / なし | Outbox の題材 |
+| 返金 | ダッシュボード発の全額返金のみ（問い合わせ → Stripe で返金 → `charge.refunded` で反映） | アプリ発（返金 API ＋ Outbox ＋ Refund API）＋ ダッシュボード発 / 部分返金も扱う | 当初は Outbox の題材としてアプリ発も計画したが、実務の運用では返金をアプリから行わず、全額返金だけだったため。本番で使わない実装を学習のためだけに足さない |
+| 使用済みの購入の返金 | 自動で反映（付与の残量から取り消し、足りない分は `-上限` まで未精算・超えた分は切り捨て） | 例外にして隔離し手で対応 / 全部切り捨て / 返金だけ `-上限` を下回ってよい | 返金は取り消せず、隔離すると対応までは返金済みのクレジットが使える。消費と同じ規則にでき、CHECK (balance >= -20) も保てる。台帳で例外的な返金だったことを追える |
+| 返金から購入の特定 | 決済の完了時に購入へ保存した支払いの ID（`payment_intent_id`） | 返金のたびに Stripe API で Payment Intent / Checkout Session を引く | Charge は支払いの ID しか持たない。ワーカーの Tx の中で外部 API を呼ばずに済む。`UNIQUE (payment_intent_id)` は最後の砦 |
 | 月次付与 | 遅延付与 ＋ 失効バッチ | 月初一括 / 両方 | 休眠ユーザー分を作らない。経路を一本化 |
 | DB アクセス | Drizzle | Prisma / Kysely / 生 SQL | ロック句・UPSERT・部分インデックスを生 SQL なしで書ける |
 | 調査ツール | PostgreSQL 本体 ＋ 公式拡張 | PgHero・pg_stat_statements 追加 / RDS | 環境非依存の知識。発見工程は対象外 |
