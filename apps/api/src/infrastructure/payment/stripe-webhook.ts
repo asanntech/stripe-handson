@@ -48,6 +48,14 @@ export class StripeWebhookVerifier implements StripeWebhook {
         `Checkout Session ${session.id} は支払いが済んでいません（payment_status: ${session.payment_status}）`,
       )
     }
-    return { type: 'checkout_completed', purchaseId: session.client_reference_id }
+    // 一括払い（mode: 'payment'）の完了したセッションは、必ず支払い（Payment Intent）の ID を持つ（Webhook では展開されず文字列で届く）
+    if (typeof session.payment_intent !== 'string') {
+      throw new Error(`Checkout Session ${session.id} に支払いの ID（payment_intent）がありません`)
+    }
+    return {
+      type: 'checkout_completed',
+      purchaseId: session.client_reference_id,
+      paymentIntentId: session.payment_intent,
+    }
   }
 }

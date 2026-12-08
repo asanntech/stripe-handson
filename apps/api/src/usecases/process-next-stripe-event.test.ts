@@ -92,6 +92,7 @@ describe('受信箱のイベントの処理（processNextStripeEvent）', () => 
           object: 'checkout.session',
           client_reference_id: purchaseId,
           payment_status: 'paid',
+          payment_intent: 'pi_test_1',
         },
       },
     },
