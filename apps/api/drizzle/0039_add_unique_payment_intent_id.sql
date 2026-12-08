@@ -1,0 +1,1 @@
+ALTER TABLE "purchases" ADD CONSTRAINT "purchases_payment_intent_id_unique" UNIQUE("payment_intent_id");

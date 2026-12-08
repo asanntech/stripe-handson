@@ -269,6 +269,8 @@ export const purchases = pgTable(
     unique('purchases_user_id_idempotency_key_unique').on(t.userId, t.idempotencyKey),
     // Checkout Session 1 つは購入 1 件のもの（Webhook は client_reference_id で購入を引くが、セッションの取り違えを止める最後の砦）
     unique('purchases_checkout_session_id_unique').on(t.checkoutSessionId),
+    // 支払い 1 つは購入 1 件のもの（返金は支払いの ID で購入を引くので、取り違えを止める最後の砦）
+    unique('purchases_payment_intent_id_unique').on(t.paymentIntentId),
     // Checkout Session の ID と URL は両方あるか両方ないか（片方だけだと「未保存」と読まれ、Stripe を呼び直してしまう）
     check(
       'purchases_checkout_session_complete',

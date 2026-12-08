@@ -274,6 +274,13 @@
       "when": 1796716077027,
       "tag": "0038_add_payment_intent_id_to_purchases",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796716313908,
+      "tag": "0039_add_unique_payment_intent_id",
+      "breakpoints": true
     }
   ]
 }
