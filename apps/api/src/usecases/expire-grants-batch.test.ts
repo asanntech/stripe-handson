@@ -269,4 +269,88 @@ describe('失効バッチ（expireGrantsBatch）', () => {
     )
     expect(await db.select().from(creditLedgerEntries)).toHaveLength(2)
   })
+
+  it('バリアでバッチ（A）が残高行をロック中に消費（B）を実行したとき B は A のコミットを待ち、失効後の残高で消費する', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 10 月の無償付与を 70 残したまま 11 月に入り、購入分 500 もある
+    const [expired, purchase] = await db
+      .insert(creditGrants)
+      .values([
+        {
+          userId: alice.id,
+          source: 'monthly_free',
+          amount: 100,
+          remaining: 70,
+          grantMonth: '2026-10-01',
+          expiresAt: new Date('2026-10-31T15:00:00Z'),
+        },
+        {
+          userId: alice.id,
+          source: 'purchase',
+          purchaseId: await createPaidPurchase(db, alice.id),
+          amount: 500,
+          remaining: 500,
+          grantMonth: null,
+          expiresAt: null,
+        },
+      ])
+      .returning()
+    if (!expired || !purchase) {
+      throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    }
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 570 })
+    const at = new Date('2026-11-01T00:00:00Z')
+    const aRead = createBarrier()
+
+    // A: バッチ。残高行をロックして失効対象を読んだところで、B が残高行のロック待ちに入るのを確かめてからコミットする
+    const batchA = expireGrantsBatch(
+      {
+        tx: createTransactionManager(db, (t) => {
+          const creditGrantsA = createCreditGrantRepository(t)
+          return {
+            creditBalances: createCreditBalanceRepository(t),
+            creditGrants: {
+              ...creditGrantsA,
+              findExpired: async (key: { userId: string; at: Date }) => {
+                const grants = await creditGrantsA.findExpired(key)
+                aRead.open()
+                await waitUntilAnyWaitingForLock(db)
+                return grants
+              },
+            },
+            creditLedger: createCreditLedgerRepository(t),
+          }
+        }),
+      },
+      { at },
+    )
+    // B: 10 クレジットの消費（応答の完了）。A が読んだあとに始め、残高行で A のコミットを待つ
+    const consumptionB = (async () => {
+      await aRead.wait()
+      return tx.run(async (repos) =>
+        ok(await consumeCredits(repos, { userId: alice.id, credits: 10, at })),
+      )
+    })()
+    const [resultA] = await Promise.all([batchA, consumptionB])
+
+    // B は A の失効を反映した残高（500）から引く。ロックがないと、B が失効前の残高 570 を読んで上書きし、A の失効が残高から消える
+    expect(resultA).toEqual({ expiredUsers: 1 })
+    expect(await db.select().from(creditGrants).orderBy(asc(creditGrants.amount))).toEqual([
+      expect.objectContaining({ id: expired.id, remaining: 0 }),
+      expect.objectContaining({ id: purchase.id, remaining: 490 }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: 490 }),
+    ])
+    expect(
+      (await db.select().from(creditLedgerEntries)).map(({ type, amount }) => ({ type, amount })),
+    ).toEqual(
+      expect.arrayContaining([
+        { type: 'expiration', amount: -70 },
+        { type: 'consumption', amount: -10 },
+      ]),
+    )
+    expect(await db.select().from(creditLedgerEntries)).toHaveLength(2)
+  })
 })
