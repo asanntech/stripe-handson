@@ -157,4 +157,34 @@ describe('失効バッチ（expireGrantsBatch）', () => {
       Array.from({ length: 4 }, () => expect.objectContaining({ balance: 0 })),
     )
   })
+
+  it('失効日時ちょうど（expires_at = 実行時刻）の付与があるとき 失効させる（消費で使える範囲 expires_at > 実行時刻 と隙間なく接する）', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    // 10 月の無償付与の失効日時（JST 11/1 0:00）ちょうどにバッチが動いた
+    const expiresAt = new Date('2026-10-31T15:00:00Z')
+    const [grant] = await db
+      .insert(creditGrants)
+      .values({
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 70,
+        grantMonth: '2026-10-01',
+        expiresAt,
+      })
+      .returning()
+    if (!grant) throw new Error('準備: credit_grants の INSERT が行を返しませんでした')
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 70 })
+
+    const result = await expireGrantsBatch({ tx }, { at: expiresAt })
+
+    expect(result).toEqual({ expiredUsers: 1 })
+    expect(await db.select().from(creditGrants)).toEqual([
+      expect.objectContaining({ id: grant.id, remaining: 0 }),
+    ])
+    expect(await db.select().from(creditBalances)).toEqual([
+      expect.objectContaining({ userId: alice.id, balance: 0 }),
+    ])
+  })
 })
