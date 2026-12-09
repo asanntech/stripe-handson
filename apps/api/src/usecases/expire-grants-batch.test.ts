@@ -109,4 +109,52 @@ describe('失効バッチ（expireGrantsBatch）', () => {
     expect(await db.select().from(creditLedgerEntries)).toEqual([])
     expect(await db.select().from(creditBalances)).toEqual(balancesBefore)
   })
+
+  it('失効対象のユーザーが分割の件数を超えるとき 分割の件数ずつ取得して 1 回の実行で全員を失効させ、処理したユーザー数を返す（失効対象のないユーザーは数えない）', async () => {
+    const dormant = await db
+      .insert(users)
+      .values([{ name: 'alice' }, { name: 'bob' }, { name: 'carol' }])
+      .returning()
+    const [dave] = await db.insert(users).values({ name: 'dave' }).returning()
+    if (dormant.length !== 3 || !dave) {
+      throw new Error('準備: users の INSERT が行を返しませんでした')
+    }
+    // alice・bob・carol は 10 月の無償付与を残したまま 11 月に入った
+    await db.insert(creditGrants).values(
+      dormant.map((user) => ({
+        userId: user.id,
+        source: 'monthly_free' as const,
+        amount: 100,
+        remaining: 30,
+        grantMonth: '2026-10-01',
+        expiresAt: new Date('2026-10-31T15:00:00Z'),
+      })),
+    )
+    await db
+      .insert(creditBalances)
+      .values(dormant.map((user) => ({ userId: user.id, balance: 30 })))
+    // dave は 10 月分を使い切っている（失効させる残りがない）
+    await db.insert(creditGrants).values({
+      userId: dave.id,
+      source: 'monthly_free',
+      amount: 100,
+      remaining: 0,
+      grantMonth: '2026-10-01',
+      expiresAt: new Date('2026-10-31T15:00:00Z'),
+    })
+    await db.insert(creditBalances).values({ userId: dave.id, balance: 0 })
+
+    const result = await expireGrantsBatch(
+      { tx },
+      { at: new Date('2026-11-01T00:00:00Z'), batchSize: 2 },
+    )
+
+    expect(result).toEqual({ expiredUsers: 3 })
+    expect(await db.select().from(creditGrants)).toEqual(
+      Array.from({ length: 4 }, () => expect.objectContaining({ remaining: 0 })),
+    )
+    expect(await db.select().from(creditBalances)).toEqual(
+      Array.from({ length: 4 }, () => expect.objectContaining({ balance: 0 })),
+    )
+  })
 })
