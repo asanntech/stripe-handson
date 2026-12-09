@@ -295,6 +295,13 @@
       "when": 1796717423921,
       "tag": "0041_add_refund_to_credit_ledger_entry_type",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796805639541,
+      "tag": "0042_add_overdue_credit_grants_index",
+      "breakpoints": true
     }
   ]
 }

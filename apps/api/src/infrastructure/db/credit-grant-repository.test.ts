@@ -1,5 +1,6 @@
 import { truncateAllTables } from '@test/helpers/database'
 import { createPaidPurchase } from '@test/helpers/purchase'
+import { sql } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -332,5 +333,61 @@ describe('CreditGrantRepository: 失効した付与の取得', () => {
       ]),
     )
     expect(grants).toHaveLength(2)
+  })
+})
+
+describe('CreditGrantRepository: 失効対象のユーザーの取得の実行計画', () => {
+  const db = createDb({ connectionString: requireEnv('TEST_DATABASE_URL') })
+  // auto_explain の出力をクライアントへの NOTICE として受け取る（接続ごとに登録する）
+  const notices: string[] = []
+  db.$client.on('connect', (client) => {
+    client.on('notice', (notice) => notices.push(notice.message ?? ''))
+  })
+
+  beforeEach(async () => {
+    await truncateAllTables(db)
+    notices.length = 0
+  })
+
+  afterAll(async () => {
+    await db.$client.end()
+  })
+
+  it('失効対象のユーザーを取得するとき 「失効対象（残量あり）」の部分インデックスを使う', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    await db.insert(creditGrants).values([
+      {
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 0,
+        grantMonth: '2026-09-01',
+        expiresAt: new Date('2026-09-30T15:00:00Z'),
+      },
+      {
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 70,
+        grantMonth: '2026-10-01',
+        expiresAt: new Date('2026-10-31T15:00:00Z'),
+      },
+    ])
+
+    // 本物のリポジトリのクエリの実行計画を、auto_explain で取り出す（テストに SQL を書き写さない）
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL auto_explain.log_min_duration = 0`)
+      await tx.execute(sql`SET LOCAL auto_explain.log_level = 'notice'`)
+      // 行が少ないとシーケンシャルスキャンの方が安いので、インデックスが使える状態かだけを見る
+      await tx.execute(sql`SET LOCAL enable_seqscan = off`)
+      await createCreditGrantRepository(tx).findUserIdsWithExpired({
+        at: new Date('2026-11-01T00:00:00Z'),
+        limit: 100,
+      })
+    })
+
+    const plan = notices.find((notice) => notice.includes('credit_grants'))
+    expect(plan).toContain('credit_grants_overdue_idx')
   })
 })
