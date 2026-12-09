@@ -26,6 +26,8 @@ export interface CreditGrantRepository {
   findActive(key: { userId: string; at: Date }): Promise<GrantRemaining[]>
   // 失効日時を過ぎたのに残量がある付与を返す（遅延失効の対象）
   findExpired(key: { userId: string; at: Date }): Promise<GrantRemaining[]>
+  // 失効日時を過ぎたのに残量がある付与を持つユーザーを返す（失効バッチの対象）
+  findUserIdsWithExpired(key: { at: Date }): Promise<string[]>
   // 購入分の付与を、元の購入で引く（返金のとき）。購入 1 件に付与は 1 つだけ（UNIQUE (purchase_id)）
   findByPurchaseId(purchaseId: string): Promise<GrantRemaining | null>
   // 計算した残量で上書きする（残高行をロックした Tx の中で呼ぶ。付与行は直接ロックしない）

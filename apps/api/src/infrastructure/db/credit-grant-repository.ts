@@ -53,6 +53,14 @@ export const createCreditGrantRepository = (db: DbExecutor): CreditGrantReposito
         ),
       ),
 
+  findUserIdsWithExpired: async ({ at }) => {
+    const rows = await db
+      .selectDistinct({ userId: creditGrants.userId })
+      .from(creditGrants)
+      .where(and(gt(creditGrants.remaining, 0), lte(creditGrants.expiresAt, at)))
+    return rows.map(({ userId }) => userId)
+  },
+
   findByPurchaseId: async (purchaseId) => {
     const [row] = await db
       .select({ grantId: creditGrants.id, remaining: creditGrants.remaining })
