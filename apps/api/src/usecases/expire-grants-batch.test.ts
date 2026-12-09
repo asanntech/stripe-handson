@@ -1,4 +1,6 @@
 import { truncateAllTables } from '@test/helpers/database'
+import { createPaidPurchase } from '@test/helpers/purchase'
+import { asc } from 'drizzle-orm'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { requireEnv } from '@/config'
 import { createDb } from '@/infrastructure/db/client'
@@ -62,5 +64,49 @@ describe('失効バッチ（expireGrantsBatch）', () => {
     expect(await db.select().from(creditBalances)).toEqual([
       expect.objectContaining({ userId: alice.id, balance: 0 }),
     ])
+  })
+
+  it('失効日時前の付与・購入分（失効なし）・残量 0 の付与だけのユーザーがいるとき バッチはそのユーザーの付与・台帳・残高を変えない', async () => {
+    const [alice] = await db.insert(users).values({ name: 'alice' }).returning()
+    if (!alice) throw new Error('準備: users の INSERT が行を返しませんでした')
+    await db.insert(creditGrants).values([
+      // 10 月の無償付与は使い切って失効日時を過ぎた（失効させる残りがない）
+      {
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 0,
+        grantMonth: '2026-10-01',
+        expiresAt: new Date('2026-10-31T15:00:00Z'),
+      },
+      // 11 月の無償付与はまだ失効日時前
+      {
+        userId: alice.id,
+        source: 'monthly_free',
+        amount: 100,
+        remaining: 40,
+        grantMonth: '2026-11-01',
+        expiresAt: new Date('2026-11-30T15:00:00Z'),
+      },
+      // 購入分は失効しない
+      {
+        userId: alice.id,
+        source: 'purchase',
+        purchaseId: await createPaidPurchase(db, alice.id),
+        amount: 500,
+        remaining: 500,
+        grantMonth: null,
+        expiresAt: null,
+      },
+    ])
+    await db.insert(creditBalances).values({ userId: alice.id, balance: 540 })
+    const grantsBefore = await db.select().from(creditGrants).orderBy(asc(creditGrants.id))
+    const balancesBefore = await db.select().from(creditBalances)
+
+    await expireGrantsBatch({ tx }, { at: new Date('2026-11-15T00:00:00Z') })
+
+    expect(await db.select().from(creditGrants).orderBy(asc(creditGrants.id))).toEqual(grantsBefore)
+    expect(await db.select().from(creditLedgerEntries)).toEqual([])
+    expect(await db.select().from(creditBalances)).toEqual(balancesBefore)
   })
 })
