@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "tsx watch --env-file=../../.env src/server.ts",
     "worker": "tsx watch --env-file=../../.env src/worker.ts",
+    "expire-grants": "tsx --env-file=../../.env src/expire-grants.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",

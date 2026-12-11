@@ -171,6 +171,9 @@ export const creditGrants = pgTable(
       'credit_grants_monthly_free_has_period',
       sql`${t.source} <> 'monthly_free' OR (${t.grantMonth} IS NOT NULL AND ${t.expiresAt} IS NOT NULL)`,
     ),
+    // 失効バッチが失効対象（失効日時を過ぎたのに残量がある付与）を引くための部分インデックス。
+    // 残量 0 の付与（使い切った・失効済み）は対象にならないので入れず、付与が増えても小さく保つ
+    index('credit_grants_overdue_idx').on(t.expiresAt).where(sql`${t.remaining} > 0`),
   ],
 )
 

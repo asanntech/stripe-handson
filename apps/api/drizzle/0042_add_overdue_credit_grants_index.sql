@@ -1,0 +1,1 @@
+CREATE INDEX "credit_grants_overdue_idx" ON "credit_grants" USING btree ("expires_at") WHERE "credit_grants"."remaining" > 0;
